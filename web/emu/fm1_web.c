@@ -165,10 +165,10 @@ static void run_ms(void)
         for (i = 0; i < 2u * HALF_FRAMES; i++)
             blk[i] = 0;
         app_audio(blk, HALF_FRAMES);
-        for (i = 0; i < 2u * HALF_FRAMES; i++) {                 /* as platform.c: MASTER, the clip */
-            int32_t v = (blk[i] * master_q12) >> 12;
-            v = v > 32767 ? 32767 : v < -32767 ? -32767 : v;
-            ring[(ring_w * 2u + i) % (RING * 2u)] = (float)v * (1.0f / 32768.0f);
+        for (i = 0; i < 2u * HALF_FRAMES; i++) {                 /* as platform.c: MASTER, the clip (APP_OUT_SC's bits kept) */
+            int32_t x = blk[i], v = (((x >> 8) * master_q12) >> 4) + (((x & 255) * master_q12) >> 12);
+            v = v > (32767 << APP_OUT_SC) ? 32767 << APP_OUT_SC : v < -(32767 << APP_OUT_SC) ? -(32767 << APP_OUT_SC) : v;
+            ring[(ring_w * 2u + i) % (RING * 2u)] = (float)v * (1.0f / (float)(32768 << APP_OUT_SC));
         }
         ring_w += HALF_FRAMES;
     }

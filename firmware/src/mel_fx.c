@@ -32,6 +32,7 @@ static volatile int32_t f_rfb, f_rdamp, f_rtype, f_rmix;
 static volatile int16_t f_hg[8];                /* HALL: its lines' gains (Q14), for SIZE (rv_hall_gains) */
 static volatile int32_t f_spk, f_by_lofi, f_by_fx;   /* f_spk: the EQ, 0 FLAT, 1 LOWCUT, 2 BASS+, 3 HIGHCUT */
 static volatile int32_t f_lofi_amt = 32767, f_fx_amt = 32767;   /* how much LOFI and FX, 0 .. 32767 (the SMK's faders) */
+static int32_t d1f, d2f;                        /* the dry TONE (at APP_OUT_SC's finer scale) */
 static int32_t lofi_bp, fx_bp;                  /* ISR: how bypassed, 0 (all in) .. 32767 (all out), ramped */
 #define GATE_LV 16                              /* the silence gate: nothing plays and the output has stayed within */
 #define GATE_N (FS * 3u / 10u)                  /* +-GATE_LV (-66 dB) for 0.3 s: exactly 0 from then on (a codec turns
@@ -50,7 +51,7 @@ static volatile uint32_t fxv_vib;               /* the vibrato's phase */
 #define VIB_N 512u
 #define ECHO_N 44100u                           /* 1 s */
 static int32_t vib_buf[VIB_N];
-static int16_t echo_buf[ECHO_N] __attribute__((section(".pool")));
+static int32_t echo_buf[ECHO_N] __attribute__((section(".pool")));   /* (at the finer scale) */
 
 /* ---- the motor: wow (slow, wandering) and flutter (fast, rough), the drag of a dropout; per 32 frames, 1/16 cents */
 static int32_t drag, drag_t, drop_t = 32768;
@@ -105,16 +106,16 @@ static void fx_block(void)
     }
 }
 
-static int32_t drive_clip(int32_t u)            /* DRIVE's soft clipper, |u| up to 8 x full scale */
+static int32_t drive_clip_f(int32_t u)          /* DRIVE's soft clipper, |u| up to 8 x full scale, at APP_OUT_SC's finer scale */
 {
     uint32_t a = (uint32_t)(u < 0 ? -u : u), i, f;
     int32_t y;
-    if (a >= 262143u)
-        y = 32767;
+    if (a >= (262143u << APP_OUT_SC))
+        y = 32767 << APP_OUT_SC;
     else {
-        i = a >> 10;
-        f = a & 1023u;
-        y = (int32_t)MEL_CLIP[i] + ((((int32_t)MEL_CLIP[i + 1u] - (int32_t)MEL_CLIP[i]) * (int32_t)f) >> 10);
+        i = a >> (10 + APP_OUT_SC);
+        f = a & ((1u << (10 + APP_OUT_SC)) - 1u);
+        y = ((int32_t)MEL_CLIP[i] << APP_OUT_SC) + ((((int32_t)MEL_CLIP[i + 1u] - (int32_t)MEL_CLIP[i]) * (int32_t)f) >> 10);
     }
     return u < 0 ? -y : y;
 }
@@ -145,7 +146,7 @@ static const uint16_t PL_LEN[R_NL] = {221, DS(142), DS(107), DS(379), DS(277), D
                                       DS(3720), DS(908) + EXC + 2, DS(4217), DS(2656), DS(3163)};
 static const uint16_t HL_LEN[8] = {467, 509, 547, 593, 631, 673, 709, 743}, HL_AP[2] = {131, 307};
 #define RV_MEM 16928u                           /* the plate's (the hall's is a third of it) */
-static int16_t rv_mem[RV_MEM] __attribute__((section(".pool")));
+static int32_t rv_mem[RV_MEM] __attribute__((section(".pool")));   /* (at the finer scale) */
 typedef struct { uint16_t o, n, i; } rvl_t;     /* a line in rv_mem: where, how long, where it writes next */
 static rvl_t rvl[R_NL];
 static int32_t rv_lp[8], rv_bw;                 /* the low-passes (HALL: lines 0 3 5 6; PLATE: 0, 1 the tank's) */
@@ -164,14 +165,14 @@ static inline int32_t rv_tapf(const rvl_t *l, uint32_t k8)   /* k8 / 256 samples
 }
 static inline void rv_push(rvl_t *l, int32_t x)
 {
-    rv_mem[l->o + l->i] = (int16_t)(x > 32767 ? 32767 : x < -32768 ? -32768 : x);
+    rv_mem[l->o + l->i] = x > (32767 << APP_OUT_SC) ? 32767 << APP_OUT_SC : x < -(32768 << APP_OUT_SC) ? -(32768 << APP_OUT_SC) : x;
     if (++l->i >= l->n) l->i = 0;
 }
 static inline int32_t rv_ap(rvl_t *l, int32_t z, int32_t x, int32_t g)   /* an allpass, z its line's end, g Q15 */
 {
-    int32_t v = x - tz(z * g, 15);
+    int32_t v = x - mulqz(z, g, 15u);
     rv_push(l, v);
-    return z + tz(v * g, 15);
+    return z + mulqz(v, g, 15u);
 }
 static void rv_setup(int32_t type)              /* the lines laid out for TYPE, all silent */
 {
@@ -219,12 +220,12 @@ static void rv_hall(int32_t x, int32_t kd, int32_t *ol, int32_t *or_)
         int32_t e, g = f_hg[k];
         if ((0x69u >> k) & 1u) {                /* 0 3 5 6: TONE's low-pass at the line's end */
             e = rv_tap(&rvl[k], HL_LEN[k]);
-            rv_lp[k] += tz((e - rv_lp[k]) * kd, 15);
+            rv_lp[k] += mulqz(e - rv_lp[k], kd, 15u);
             e = rv_lp[k];
         } else                                  /* 1 2 4 7: read 2 .. 18 samples short of its end, drifting */
             e = rv_tapf(&rvl[k], ((HL_LEN[k] - 10u) << 8) +
                                  (uint32_t)((sine(rv_ph * (1u + (k & 1u)) + k * 0x2C000000u) * 8) >> 7));
-        y[k] = e > 15 || e < -15 ? (e * g + 8192) >> 14 : tz(e * g, 14);   /* (loud: to the nearest, the tail
+        y[k] = e > (15 << APP_OUT_SC) || e < -(15 << APP_OUT_SC) ? mulq(e, g, 14u) : mulqz(e, g, 14u);   /* (loud: to the nearest, the tail
                                                  * decays as it should; quiet: towards zero, it ends in silence) */
     }
     *ol = y[0] + y[3] + y[4] - y[7];
@@ -249,7 +250,7 @@ static void rv_plate(int32_t x, int32_t kd, int32_t dec, int32_t *ol, int32_t *o
     int32_t fbl = rv_tap(&rvl[R_D2R], DS(3163)), fbr = rv_tap(&rvl[R_D2L], DS(3720)), ms, mc;
     rv_push(&rvl[R_PRE], x);
     x = rv_tap(&rvl[R_PRE], 221u);
-    rv_bw += tz((x - rv_bw) * 29818, 15);       /* the input's bandwidth */
+    rv_bw += mulqz(x - rv_bw, 29818, 15u);       /* the input's bandwidth */
     x = rv_ap(&rvl[R_IN1], rv_tap(&rvl[R_IN1], DS(142)), rv_bw, 24576);   /* the diffusers: .75 .75 .625 .625 */
     x = rv_ap(&rvl[R_IN2], rv_tap(&rvl[R_IN2], DS(107)), x, 24576);
     x = rv_ap(&rvl[R_IN3], rv_tap(&rvl[R_IN3], DS(379)), x, 20480);
@@ -257,17 +258,17 @@ static void rv_plate(int32_t x, int32_t kd, int32_t dec, int32_t *ol, int32_t *o
     rv_ph += 175304u;                           /* (the tank's swing: 0.9 Hz, sine and cosine for its halves) */
     ms = (sine(rv_ph) * (int32_t)EXC) >> 7;     /* (1/256 samples) */
     mc = (sine(rv_ph + 0x40000000u) * (int32_t)EXC) >> 7;
-    a = rv_ap(&rvl[R_APL], rv_tapf(&rvl[R_APL], (DS(672) << 8) + (uint32_t)ms), x + tz(fbl * dec, 15), -22938);
+    a = rv_ap(&rvl[R_APL], rv_tapf(&rvl[R_APL], (DS(672) << 8) + (uint32_t)ms), x + mulqz(fbl, dec, 15u), -22938);
     rv_push(&rvl[R_D1L], a);
     b = rv_tap(&rvl[R_D1L], DS(4453));
-    rv_lp[0] += tz((b - rv_lp[0]) * kd, 15);
-    b = rv_ap(&rvl[R_AP2L], rv_tap(&rvl[R_AP2L], DS(1800)), tz(rv_lp[0] * dec, 15), dd2);
+    rv_lp[0] += mulqz(b - rv_lp[0], kd, 15u);
+    b = rv_ap(&rvl[R_AP2L], rv_tap(&rvl[R_AP2L], DS(1800)), mulqz(rv_lp[0], dec, 15u), dd2);
     rv_push(&rvl[R_D2L], b);
-    a = rv_ap(&rvl[R_APR], rv_tapf(&rvl[R_APR], (DS(908) << 8) + (uint32_t)mc), x + tz(fbr * dec, 15), -22938);
+    a = rv_ap(&rvl[R_APR], rv_tapf(&rvl[R_APR], (DS(908) << 8) + (uint32_t)mc), x + mulqz(fbr, dec, 15u), -22938);
     rv_push(&rvl[R_D1R], a);
     b = rv_tap(&rvl[R_D1R], DS(4217));
-    rv_lp[1] += tz((b - rv_lp[1]) * kd, 15);
-    b = rv_ap(&rvl[R_AP2R], rv_tap(&rvl[R_AP2R], DS(2656)), tz(rv_lp[1] * dec, 15), dd2);
+    rv_lp[1] += mulqz(b - rv_lp[1], kd, 15u);
+    b = rv_ap(&rvl[R_AP2R], rv_tap(&rvl[R_AP2R], DS(2656)), mulqz(rv_lp[1], dec, 15u), dd2);
     rv_push(&rvl[R_D2R], b);
     *ol = (rv_tap(&rvl[R_D1R], DS(266)) + rv_tap(&rvl[R_D1R], DS(2974)) - rv_tap(&rvl[R_AP2R], DS(1913)) +
           rv_tap(&rvl[R_D2R], DS(1996)) - rv_tap(&rvl[R_D1L], DS(1990)) - rv_tap(&rvl[R_AP2L], DS(187)) -
@@ -293,10 +294,10 @@ static int32_t sb_lp1, sb_lp2, sb_lp3, sb_lp4, sb_env, sb_h1, sb_h2, sb_hl;
 static inline int32_t spk_bass(int32_t m)
 {
     int32_t a, t, u;
-    sb_lp1 += ((m - sb_lp1) * 692) >> 15;
-    sb_lp2 += ((sb_lp1 - sb_lp2) * 692) >> 15;
-    sb_lp3 += ((sb_lp2 - sb_lp3) * 692) >> 15;
-    sb_lp4 += ((sb_lp3 - sb_lp4) * 692) >> 15;
+    sb_lp1 += mulq(m - sb_lp1, 692, 15u);
+    sb_lp2 += mulq(sb_lp1 - sb_lp2, 692, 15u);
+    sb_lp3 += mulq(sb_lp2 - sb_lp3, 692, 15u);
+    sb_lp4 += mulq(sb_lp3 - sb_lp4, 692, 15u);
     a = sb_lp4 < 0 ? -sb_lp4 : sb_lp4;
     if (a > sb_env)
         sb_env += (a - sb_env) >> 2;
@@ -315,7 +316,7 @@ static inline int32_t spk_bass(int32_t m)
 /* ---- the chain, per frame: mix (mono, the voices) -> out (stereo) */
 static void fx_run(const int32_t *mix, int32_t *out, uint32_t n, int32_t act)
 {
-    static int32_t lg, lg2, hg, hg2, lp1, lp2, hiss, hiss2, drop_g = 32768, held, lc, am, dc_x, dc_y, dlp, d1, d2;
+    static int32_t lg, lg2, hg, hg2, lp1, lp2, hiss, hiss2, drop_g = 32768, held, lc, am, dc_x, dc_y, dlp;
     static int32_t vt, e_lp, e_d = 8000 << 8, r_hp;
     static uint32_t rnd2 = 0x9E3779B9u, vw, ew, rv_odd;
     static int32_t rv_x, rv_ol, rv_or, rv_type = -1;
@@ -343,54 +344,54 @@ static void fx_run(const int32_t *mix, int32_t *out, uint32_t n, int32_t act)
     }
     tz_on = MEL_ZONE[MEL_SET_Z0[p_sound % MEL_NSETS]].kind == 3u && !p_layer && f_by_lofi && f_by_fx ? 0 : -1;
     for (i = 0; i < n; i++) {
-        int32_t x = mix[i], y, y0, l, r, in, wl, wr, dry = 0, wetl = 32767 - bl, wetf = 32767 - bf;
-        x = x > 65535 ? 65535 : x < -65535 ? -65535 : x;
-        bl += (blt - bl) >> 8;                  /* the bypasses, ramped (~6 ms) */
-        bf += (bft - bf) >> 8;
+        int32_t xf = mix[i], y, y0, l, r, in, wl, wr, dry = 0, wetl = 32767 - bl, wetf = 32767 - bf;
+        xf = xf > (65535 << APP_OUT_SC) ? 65535 << APP_OUT_SC : xf < -(65535 << APP_OUT_SC) ? -(65535 << APP_OUT_SC) : xf;
+        bl += blt > bl ? (blt - bl + 255) >> 8 : -((bl - blt + 255) >> 8);   /* the bypasses, ramped (~6 ms), all the */
+        bf += bft > bf ? (bft - bf + 255) >> 8 : -((bf - bft + 255) >> 8);   /* way (>> 8 alone stopped 255 short) */
         /* the tape (LOFI) */
-        if (bl) {                               /* its dry: the M400's TONE alone */
-            d1 += tz((x - d1) * kt, 14u);
-            d2 += tz((d1 - d2) * kt, 14u);
-            dry = d2;
+        if (bl) {                               /* its dry: the M400's TONE alone (at the finer scale) */
+            d1f += mulq(xf - d1f, kt, 14u);
+            d2f += mulq(d1f - d2f, kt, 14u);
+            dry = d2f;                          /* (LOFI, the pedals and the limiter: all at the finer scale) */
         }
         if (bl >= 32640 && blt)
             y = dry;
         else {
-            lg += tz((x - lg) * kg, 14u);        /* AGE: two poles down from the top, two up from the bottom */
-            lg2 += tz((lg - lg2) * kg, 14u);
-            hg += tz((lg2 - hg) * kh, 14u);
-            hg2 += tz((lg2 - hg - hg2) * kh, 14u);
-            y = ((lg2 - hg - hg2) * agl) >> 12;
+            lg += mulqz(xf - lg, kg, 14u);       /* AGE: two poles down from the top, two up from the bottom */
+            lg2 += mulqz(lg - lg2, kg, 14u);
+            hg += mulqz(lg2 - hg, kh, 14u);
+            hg2 += mulqz(lg2 - hg - hg2, kh, 14u);
+            y = mulqz(lg2 - hg - hg2, agl, 12u);
             am += (amt - am) >> 6;              /* FLUTTER's roughness */
-            y += (y * am) >> 15;
+            y += mulqz(y, am, 15u);
             drop_g += (drop_t - drop_g) >> 7;   /* DROPOUT */
-            y = (y * (drop_g >> 1)) >> 14;
-            lp1 += tz((y - lp1) * kt, 14u);      /* TONE: two poles */
-            lp2 += tz((lp1 - lp2) * kt, 14u);
-            if (rl) lp2 = (lp2 * rg) >> 15;
+            y = mulqz(y, drop_g >> 1, 14u);
+            lp1 += mulqz(y - lp1, kt, 14u);      /* TONE: two poles */
+            lp2 += mulqz(lp1 - lp2, kt, 14u);
+            if (rl) lp2 = mulqz(lp2, rg, 15u);
             {                                   /* DRIVE: gain, bias, the clipper, the DC out, warm, the level back */
-                int32_t u = (lp2 * dg) >> 8;
-                u = u > 4000000 ? 4000000 : u < -4000000 ? -4000000 : u;
-                y = drive_clip(u + dbias);
-                dc_y = y - dc_x + tz(dc_y * 32735, 15);
+                int32_t u = mulqz(lp2, dg, 8u);
+                u = u > (4000000 << APP_OUT_SC) ? 4000000 << APP_OUT_SC : u < -(4000000 << APP_OUT_SC) ? -(4000000 << APP_OUT_SC) : u;
+                y = drive_clip_f(u + (dbias << APP_OUT_SC));
+                dc_y = y - dc_x + mulqz(dc_y, 32735, 15u);
                 dc_x = y;
-                dlp += tz((dc_y - dlp) * dlk, 14u);
-                y = (dlp * dmk) >> 15;
+                dlp += mulqz(dc_y - dlp, dlk, 14u);
+                y = mulqz(dlp, dmk, 15u);
             }
             rnd2 ^= rnd2 << 13;
             rnd2 ^= rnd2 >> 17;
             rnd2 ^= rnd2 << 5;
             hiss += (((int32_t)rnd2 >> 17) - hiss) >> 1;   /* HISS: soft, not fizzy */
             hiss2 += (hiss - hiss2) >> 2;
-            y += (hiss2 * hl) >> 14;
+            y += ((hiss2 * hl) >> 14) << APP_OUT_SC;
             if (crush) {                        /* CRUSH */
-                if (++lc >= hold_n) { lc = 0; held = y & mask; }
+                if (++lc >= hold_n) { lc = 0; held = ((y >> APP_OUT_SC) & mask) << APP_OUT_SC; }
                 y = held;
             }
             if (bl)                             /* on its way in or out: the dry and the tape, crossfaded */
-                y = dry + (((y - dry) * (wetl >> 1)) >> 14);
+                y = dry + mulqz(y - dry, wetl >> 1, 14u);
         }
-        y = y > 65535 ? 65535 : y < -65535 ? -65535 : y;
+        y = y > (65535 << APP_OUT_SC) ? 65535 << APP_OUT_SC : y < -(65535 << APP_OUT_SC) ? -(65535 << APP_OUT_SC) : y;
         /* the pedals (FX) */
         y0 = y;
         if (bf >= 32640 && bft) {               /* out */
@@ -405,13 +406,13 @@ static void fx_run(const int32_t *mix, int32_t *out, uint32_t n, int32_t act)
             d = (220 << 8) + (sine(fxv_vib) >> 5) * vdep / 4;   /* 5 ms +- vdep samples (0..88: 2 ms) */
             TAP(vib_buf, VIB_N, vw, d, wet);
             vw = (vw + 1u) & (VIB_N - 1u);
-            vt += ((wet - vt) * vtk) >> 14;
-            y += ((vt - y) * vmix) >> 15;
+            vt += mulqz(wet - vt, vtk, 14u);
+            y += mulqz(vt - y, vmix, 15u);
         }
         l = r = y;
         if (bf) {                               /* on its way in or out: the dry and the pedals, crossfaded */
-            l = y0 + (((l - y0) * (wetf >> 1)) >> 14);
-            r = y0 + (((r - y0) * (wetf >> 1)) >> 14);
+            l = y0 + mulqz(l - y0, wetf >> 1, 14u);
+            r = y0 + mulqz(r - y0, wetf >> 1, 14u);
         }
 trails:
         /* ECHO */
@@ -421,18 +422,18 @@ trails:
             d = e_d + ((fxv_wow * (e_d >> 8)) >> 11);
             d = d < 256 ? 256 : d > (int32_t)(ECHO_N - 2u) << 8 ? (int32_t)(ECHO_N - 2u) << 8 : d;
             TAP(echo_buf, ECHO_N, ew, d, rd);
-            e_lp += tz((rd - e_lp) * etk, 14u);  /* each repeat darker */
-            echo_buf[ew] = (int16_t)sat((((l + r) >> 2) * (wetf >> 1) >> 13) + tz(e_lp * efb, 15));   /* and dirtier;
+            e_lp += mulqz(rd - e_lp, etk, 14u);  /* each repeat darker */
+            echo_buf[ew] = sat_f(mulqz((l + r) >> 2, wetf >> 1, 13u) + mulqz(e_lp, efb, 15u));   /* and dirtier;
                                                                        * (FX bypassed: nothing new goes in, the repeats go on) */
             if (++ew >= ECHO_N) ew = 0;
-            l += tz(e_lp * emix, 15u);
-            r += tz(e_lp * emix, 15u);
+            l += mulqz(e_lp, emix, 15u);
+            r += mulqz(e_lp, emix, 15u);
         }
         /* REVERB */
         if (rmix) {
             if (rtype != rv_type) { rv_setup(rtype); rv_type = rtype; }
-            in = tz(tz(l + r, 1u) * wetf, 15u); /* (FX bypassed: nothing new goes in, it rings out) */
-            r_hp += tz((in - r_hp) * (K_RHP >> 1), 14u);
+            in = mulqz((l + r) >> 1, wetf, 15u); /* (FX bypassed: nothing new goes in, it rings out) */
+            r_hp += mulqz(in - r_hp, K_RHP >> 1, 14u);
             in = tz(in - tz(r_hp, 1u), 1u);
             if ((rv_odd ^= 1u) != 0u) {         /* (every other sample: the two in, one step, the half way out) */
                 if (rtype) rv_plate((rv_x + in) >> 1, rdamp, rfb, &wl, &wr);
@@ -446,8 +447,8 @@ trails:
             }
             k = 32767 - ((rmix * (wetf >> 1)) >> 14);   /* MIX: the dry less as it goes all wet (MIX 100: no dry;
                                                  * FX bypassed: all of it, the tail ringing out over it) */
-            l = tz(tz(l, 1u) * (k >> 1), 13u) + tz(wl * (rmix >> 4) * RV_OUT, 12u);
-            r = tz(tz(r, 1u) * (k >> 1), 13u) + tz(wr * (rmix >> 4) * RV_OUT, 12u);
+            l = mulqz(l, k, 15u) + mulqz(wl, (rmix >> 4) * RV_OUT, 12u);
+            r = mulqz(r, k, 15u) + mulqz(wr, (rmix >> 4) * RV_OUT, 12u);
         }
         if (spk == 3) {                         /* HIGHCUT: two one-pole low-passes (what lowcut1 takes away) */
             l -= lowcut1(l, &hc_s[0], &hc_s[1], 1u);
@@ -461,9 +462,9 @@ trails:
             r = lowcut1(r, &lc_s[4], &lc_s[5], spk == 2 ? 5u : 6u);
             r = lowcut1(r, &lc_s[6], &lc_s[7], spk == 2 ? 5u : 6u) + b;
         }
-        l = sat(l);                             /* the limiter: untouched up to 0.6 of full scale, then round */
-        r = sat(r);
-        if (mix[i] || l > GATE_LV || l < -GATE_LV || r > GATE_LV || r < -GATE_LV) {
+        l = sat_f(l);                           /* the limiter: untouched up to 0.6 of full scale, then round */
+        r = sat_f(r);
+        if (mix[i] || l > (GATE_LV << APP_OUT_SC) || l < -(GATE_LV << APP_OUT_SC) || r > (GATE_LV << APP_OUT_SC) || r < -(GATE_LV << APP_OUT_SC)) {
             gate_on = 0;                        /* (open at once: no attack is cut) */
             gate_n = 0;
         } else if (gate_n < GATE_N)

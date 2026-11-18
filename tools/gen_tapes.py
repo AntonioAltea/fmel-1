@@ -25,8 +25,8 @@ loudness (RMS of its sustain), so a change of tape is not a change of level.
 A set that dies away by itself (DECAYS: the vibraphone) has its decay measured per root (dB/s, after its peak) and
 flattened out of the samples, so its loop is level; the zone carries the decay and the firmware applies it as the
 tape runs: a held note dies as the real one does, and a note restarted mid-tape starts as quiet as the tape is.
-The piano (tools/get_piano.sh: SLOOP's four keys of a Steinway B from VCSL, CC0) is not a Mellotron tape, and is
-played clean: FIXED_LEN of each key at 22050 Hz, outside the budget, its decay measured and put back by the firmware
+The piano (tools/get_piano.sh: six keys of the Salamander Grand Piano V3, CC BY 3.0, as Erik37's bank and engine play
+them) is not a Mellotron tape, and is played clean, in 6-bit block ADPCM (BITS6): FIXED_LEN of each key at 22050 Hz, outside the budget, its decay measured and put back by the firmware
 as the vibraphone's (DECAYS), struck anew at every press, an octave up from its keys (OCTAVE). (SLOOP_PIANO, empty now, still makes
 SLOOP's LOFI KEYS: its kind "piano", levelled and looped, played by mel.c as SLOOP's SAMPLE engine, kind 1.)
 """
@@ -39,7 +39,8 @@ import numpy as np
 
 NAMES = {"MkII_Violins": "VIOLINS", "MkII_Flute": "FLUTE", "8_Choir": "CHOIR", "Cello": "CELLO", "Vibes": "VIBES",
          "Woodwind_2": "WOODWIND", "Piano": "PIANO", "Tenor_Sax": "SAX"}
-SETS = ["MkII_Flute", "8_Choir", "Cello", "Vibes", "Tenor_Sax", "Piano"]  # A B C (the M400's three tracks), D, E, F
+SETS = ["MkII_Flute", "8_Choir", "Cello", "Vibes", "Piano"]  # A B C (the M400's three tracks), D, E (the sax, out
+                                                   # since 2026-11-18 to make room for the piano: --sets ...,Tenor_Sax)
 DECAYS = {"Vibes": 0.6, "Piano": 0}                           # sets that die away by themselves, and their share of the flash:
                                                    # their decay is taken out of the samples (a flat loop) and
                                                    # measured; the firmware puts it back as the tape runs
@@ -47,13 +48,15 @@ STEP = {"Cello": 4, "Vibes": 8, "Tenor_Sax": 4}   # sets with their own semitone
                                                    # the voices keep theirs, the plainer sounds bear more pitching
 SLOOP_PIANO = set()                                # sets made as SLOOP makes its piano (sloop_piano): every file a
                                                    # root, outside the budget, played by mel.c as SLOOP's SAMPLE engine
-FIXED_LEN = {"Piano": 1.0, "MkII_Flute": 1.72}     # sets outside the budget, this long (s) a root
+FIXED_LEN = {"Piano": 0.75, "MkII_Flute": 1.72}     # sets outside the budget, this long (s) a root
 IMA = {"MkII_Flute"}                               # sets as release 1.0 made them (kind 3; the top of this file says why)
 PCM8 = {"Tenor_Sax"}                               # sets stored as 8-bit PCM (kind 2, packed: pack8), near full scale,
                                                    # their level in the zone's gain: where block ADPCM's grain is heard
                                                    # (blind tests, 2026-10-30: the sax; the choir, the cello, the
                                                    # vibraphone and the piano as clean in blocks)
 DARKEN = {"Piano"}                                 # sets that darken as they ring (their zones' brightness floor: lpred)
+BITS6 = {"Piano"}                                  # sets in 6-bit block ADPCM (kind 4: 32 samples in 25 bytes; the piano:
+                                                   # in 4 bits it hissed under its notes, blind test 2026-11-18)
 SHIFT = {"Piano": 0}                               # sets at RATE >> SHIFT (the firmware steps them so); the rest at
 SHIFT_ELSE = 1                                     # RATE >> 1: the tapes at 11025 Hz, the piano at 22050
 UPCUT = set()                                      # (none now) sets whose notes well above their tape's root play through its band's
@@ -71,6 +74,8 @@ PNO_BITS = 45 // 10                                # bits taken off (eng_sample.
 PNO_DRV = 30 * 150                                 # s + (s >> 2) * PNO_DRV >> 11, into the tanh
 PNO_CUT = 4000 + ((78 << 8) * 28767 >> 15)         # its one-pole, Q15 (CUT 78: ~7.5 kHz)
 PNO_GAIN = 25                                      # its level, Q5: its first half second as loud as a tape's chord
+LEVEL_DB = {"Piano": 4.05}                         # (6-bit sets) their level on top, in their zones' gain: the piano's first
+                                                   # half second as loud as the flute's chord (it was 4 dB under, 2026-11-18)
 OCTAVE = {"Piano": 1}                              # sets that sound octaves up from their keys (their zones' roots
                                                    # and ranges moved down: a key plays the sample of the key above)
 TARGET_RMS = 0.13                                # every set's sustain, full scale 1
@@ -220,6 +225,38 @@ BLK = 32
 BLKB = 17
 BLK_FILT = np.array([(0, 0), (60, 0), (122, -60), (115, -52), (126, -63), (124, -61), (118, -58), (108, -52),
                      (98, -55), (88, -50), (76, -46), (60, -40), (40, -36), (16, -32), (30, 0), (-30, -24)])
+
+
+def blk_encode6(s):
+    """6-bit block ADPCM (kind 4): as blk_encode, codes -32..31, four codes in three bytes: 32 samples in 25 bytes"""
+    s = np.concatenate([np.asarray(s, dtype=np.int64), np.zeros(-len(s) % BLK, dtype=np.int64)])
+    combos = [(f, sh) for f in range(len(BLK_FILT)) for sh in range(13)]
+    c1 = np.array([BLK_FILT[f][0] for f, _ in combos])
+    c2 = np.array([BLK_FILT[f][1] for f, _ in combos])
+    q = np.array([1 << sh for _, sh in combos])
+    hdr = np.array([f << 4 | sh for f, sh in combos])
+    out, cks, s1, s2 = bytearray(), [], 0, 0
+    for b in range(0, len(s), BLK):
+        if b % CK == 0:
+            cks.append((s1, s2))
+        a1 = np.full(len(combos), s1)
+        a2 = np.full(len(combos), s2)
+        err = np.zeros(len(combos))
+        codes = np.zeros((BLK, len(combos)), dtype=np.int64)
+        for i in range(BLK):
+            p = (c1 * a1 + c2 * a2 + 32) >> 6
+            r = np.clip(np.floor((s[b + i] - p) / q + 0.5), -32, 31).astype(np.int64)
+            y = np.clip(p + r * q, -32768, 32767)
+            err += (s[b + i] - y) ** 2
+            codes[i] = r & 63
+            a2, a1 = a1, y
+        k = int(np.argmin(err))
+        out.append(int(hdr[k]))
+        for i in range(0, BLK, 4):
+            v = int(codes[i, k]) | int(codes[i + 1, k]) << 6 | int(codes[i + 2, k]) << 12 | int(codes[i + 3, k]) << 18
+            out += bytes([v & 255, (v >> 8) & 255, v >> 16])
+        s1, s2 = int(a1[k]), int(a2[k])
+    return bytes(out), cks
 
 
 def blk_encode(s):
@@ -459,6 +496,9 @@ def build(src, budget, step, rate, which):
                 data, cks = pack8(p8, ls)
             elif d in IMA:
                 data, cks = ima_encode(pcm)
+            elif d in BITS6:
+                data, cks = blk_encode6(pcm)
+                data += bytes(1)                  # (the decoder reads one byte past a block)
             else:
                 data, cks = blk_encode(pcm)
             up = 12 * OCTAVE.get(d, 0)          # (an octave up: its zones' roots and ranges moved down)
@@ -471,7 +511,7 @@ def build(src, budget, step, rate, which):
                 fc = min(5000.0, max(500.0, 3 * 440 * 2 ** ((r - 69) / 12)))   # one-pole the note darkens to, Q15,
                 lp, li = round(32767 * (1 - np.exp(-2 * np.pi * fc / SRC_RATE))), 0   # ~3 x its fundamental)
             out["zones"].append(dict(off=len(out["data"]), n=len(pcm), ls=ls, ck=len(out["ck"]), root=r - up, lo=lo, hi=hi,
-                                     sh=sh, kind=2 if d in PCM8 else 3 if d in IMA else 0, gain=round(32 / sc8), lpred=lp, lidx=li, dk=dk,
+                                     sh=sh, kind=2 if d in PCM8 else 3 if d in IMA else 4 if d in BITS6 else 0, gain=round(32 / sc8 * 10 ** (LEVEL_DB.get(d, 0) / 20)), lpred=lp, lidx=li, dk=dk,
                                      d1k=round(32767 * 10 ** (-dbs * 1024 / zr / 20)), pk=pk))
             out["data"] += data
             out["ck"] += cks
@@ -568,7 +608,7 @@ def tables():
 
 def write(out, path, rate, per):
     z, data = out["zones"], out["data"]
-    L = ["/* generated by tools/gen_tapes.py: MEL's tapes (Taijiguy's Mellotron M400S samples; the piano, VCSL's (CC0):"
+    L = ["/* generated by tools/gen_tapes.py: MEL's tapes (Taijiguy's Mellotron M400S samples; the piano, the Salamander Grand's (CC BY 3.0) as Erik37 plays it:"
          " README.md, LICENSING.md) */",
          f"#define MEL_RATE {rate}u",
          f"#define MEL_RATE_Q16 {rate * 65536 // 44100}u          /* MEL_RATE / 44100, Q16 (a zone's: >> its sh) */",
@@ -613,7 +653,7 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--src", default=str(Path(__file__).resolve().parents[1] / "tapes" / "wav"))
     ap.add_argument("--sets", default=",".join(SETS), help="the tapes, in order (A, B, C, ...): folders of --src")
-    ap.add_argument("--budget", type=int, default=338_000, help="bytes of tape data (block ADPCM + checkpoints; 8-bit PCM as if unpacked) in all, but FIXED_LEN's")
+    ap.add_argument("--budget", type=int, default=200_000, help="bytes of tape data (block ADPCM + checkpoints; 8-bit PCM as if unpacked) in all, but FIXED_LEN's")
     ap.add_argument("--step", type=int, default=3, help="semitones between roots (but STEP's sets)")
     ap.add_argument("--rate", type=int, default=22050, help="the firmware's rate (MEL_RATE): a set's is it >> SHIFT")
     a = ap.parse_args()

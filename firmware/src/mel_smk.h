@@ -6,8 +6,9 @@
  *
  *   keys      all 37, C3..C6 at OCTAVE 0 (keybed 5..31 are the FM-1's F3..G5); velocity = the tape's level,
  *             SETUP's VELOCITY how much (mel.c note_on)
- *   pads      a column is a sound, a row its part: top 1-6 the SOUND A..F, bottom 9-14 the LAYER's (the lit one
- *             again: no layer). 7 / 15 held: only the top / the bottom row heard. 8 HOLD, 16 HALF SPEED (lit: on):
+ *   pads      a column is a sound, a row its part: top 1-5 the SOUND A..E, bottom 9-13 the LAYER's (the lit one
+ *             again: no layer); 6 and 14 nothing (the SAX's, out since 2026-11). 7 / 15 held: only the top / the
+ *             bottom row heard. 8 HOLD, 16 HALF SPEED (lit: on):
  *             a tap switches it, held it is the other way only while held
  *             A sound's pad is dark until chosen, then its colour, brighter with what it plays
  *   faders    as the signal runs: MIX (up: the top row, down: the bottom), LOFI and FX (how much), VOLUME. Where a
@@ -24,8 +25,8 @@ static const uint8_t SMK_COL[6][3] = {          /* each sound's colour, its colu
     {255, 90, 0},                               /* B CHOIR: the fox's orange */
     {190, 40, 10},                              /* C CELLO: the cello's brown */
     {0, 160, 255},                              /* D VIBES: the vibraphone's blue */
-    {255, 170, 0},                              /* E SAX: brass */
-    {40, 220, 20}};                             /* F PIANO: the frog's green */
+    {40, 220, 20},                              /* E PIANO: the frog's green */
+    {0, 0, 0}};                                 /* (pad 6: no sound) */
 enum { SP_SOLO_A = 6, SP_HOLD = 7, SP_SOLO_B = 14, SP_HALF = 15 };
 
 static uint8_t smk_fad_last[4] = {0xFF, 0xFF, 0xFF, 0xFF};
@@ -149,12 +150,12 @@ static void smk_pads(void)
         }
         if (!vel || fm1_ms - smk_pad_t[p] < 180u) continue;   /* (a press counts once; let go does nothing) */
         smk_pad_t[p] = fm1_ms;
-        if (col < MEL_NSETS && p < 8u) {        /* SOUND A..F */
+        if (col < MEL_NSETS && p < 8u) {        /* SOUND A..E */
             if ((uint32_t)PV(P_SOUND) != col) {
                 smk_undo_note(P_SOUND, PV(P_SOUND));
                 to_sound((int32_t)col);
             }
-        } else if (col < MEL_NSETS) {           /* the LAYER's sound A..F; the one it is: off */
+        } else if (col < MEL_NSETS) {           /* the LAYER's sound A..E; the one it is: off */
             uint32_t ly = (uint32_t)PV(P_BSND) == col + 1u ? 0u : col + 1u;
             char s[24];
             smk_undo_note(P_BSND, PV(P_BSND));

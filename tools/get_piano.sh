@@ -1,18 +1,22 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-only
-# MEL's piano: SLOOP's (isod89/sloop-fm1, assets/samples-cc0/PIANO), four keys of a Steinway B from Versilian Studios'
-# VCSL (Sam Gossner), CC0 1.0 (public domain: LICENSING.md), as SLOOP cut them (mono, 44.1 kHz): C3, G#3, E4, C5.
-# tools/gen_tapes.py processes them as SLOOP's gen_samples.py does ("piano"). Only to make firmware/gen/mel_tapes.h
-# again: the build takes that, in the tree.
-#   tools/get_piano.sh          ->  tapes/wav/Piano/{C3,G#3,E4,C5}.wav
+# MEL's piano: the Salamander Grand Piano V3 (a Yamaha C5, Alexander Holm, CC BY 3.0: LICENSING.md) as genkigenki's
+# Erik37 cut it into its bank (app/assets/erik37.bank, MPL-2.0 engine) and as its engine plays it: six keys, C3..E5
+# five or six semitones apart, struck at velocity 80 and held 1.3 s (tools/erk_render.c). Only to make firmware/gen/mel_tapes.h
+# again (tools/gen_tapes.py): the build takes that, in the tree. Needs a C compiler; ~0.5 MB.
+#   tools/get_piano.sh          ->  tapes/erik37/ (its bank and engine), tapes/wav/Piano/{C3,F#3,B3,F4,A#4,E5}.wav
 set -e
 cd "$(dirname "$0")/.."
-SLOOP=ba54ba5f0e7f6e0a1a3499497809e1e6c1ad7e8c   # (the commit they are taken from)
-BASE="https://raw.githubusercontent.com/isod89/sloop-fm1/$SLOOP/assets/samples-cc0/PIANO"
-mkdir -p tapes/wav/Piano
+ERIK=649aa27c41abdf0be5280e268861fdf6e0ff8154    # (the commit they are taken from: Erik37 1.3)
+BASE="https://raw.githubusercontent.com/genkigenki/erik37/$ERIK/app"
+mkdir -p tapes/erik37 tapes/wav/Piano
+for p in assets/erik37.bank dsp/erk.c dsp/erk.h dsp/erk_bank.h dsp/erk_codec.h dsp/erk_pad.h; do
+    [ -s "tapes/erik37/${p#*/}" ] || curl -sSLf --retry 3 -o "tapes/erik37/${p#*/}" "$BASE/$p"
+done
+cc -O2 -w -Itapes/erik37 -o tapes/erik37/erk_render tools/erk_render.c tapes/erik37/erk.c -lm
 rm -f tapes/wav/Piano/*.wav                     # (only these keys: gen_tapes.py takes every file there)
-for e in "00_C3_m48 C3" "01_Gs3_m56 G#3" "02_E4_m64 E4" "03_C5_m72 C5"; do
+for e in "48 C3" "54 F#3" "59 B3" "65 F4" "70 A#4" "76 E5"; do
     set -- $e
-    curl -sSLf --retry 3 -o "tapes/wav/Piano/$2.wav" "$BASE/$1.wav"
+    tapes/erik37/erk_render tapes/erik37/erik37.bank "$1" 80 1.3 "tapes/wav/Piano/$2.wav"
 done
 echo "piano: $(ls tapes/wav/Piano | wc -l | tr -d ' ') WAV"

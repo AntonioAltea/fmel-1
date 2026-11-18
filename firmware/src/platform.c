@@ -20,7 +20,11 @@
  * and may define, before the #include:
  *   LCD_IDLE()        called while the screen's DMA sends a strip (the keys, MIDI: nothing waits for a redraw)
  *   FELUCCA_UAC 0     no USB audio (MIDI only)
+ *   APP_OUT_SC n      app_audio's samples carry n bits below Q15 (full scale 32767 << n), kept to the 24-bit DAC
  */
+#ifndef APP_OUT_SC
+#define APP_OUT_SC 0
+#endif
 /* the panel by name: buttons (fm1_in.buttons, fm1_input_edges, fm1_led_key: bit / id), the encoders
  * (fm1_enc_take); the 27 note keys are fm1_in.notes bit 0 (F3) .. 26 (G5), LED id 14 + key */
 #ifndef BOARD_SMK37
@@ -380,14 +384,20 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
             o[i] = 0;
         UAC_ONLY(uac_render_start());
         app_audio(o, HALF_FRAMES);
-        for (i = 0; i < HALF_WORDS; i++) {
-            int32_t v = (o[i] * master_q12) >> 12;
-            o[i] = v > 32767 ? 32767 : v < -32767 ? -32767 : v;
+        for (i = 0; i < HALF_WORDS; i++) {      /* (APP_OUT_SC: the app's bits below Q15, kept to the DAC) */
+            int32_t x = o[i], v = (((x >> 8) * master_q12) >> 4) + (((x & 255) * master_q12) >> 12);
+            o[i] = v > (32767 << APP_OUT_SC) ? 32767 << APP_OUT_SC : v < -(32767 << APP_OUT_SC) ? -(32767 << APP_OUT_SC) : v;
         }
-        for (b = 0; b < HALF_FRAMES; b += 32u)
-            UAC_ONLY(uac_tap(o + 2u * b, 32u));   /* the computer records what the speaker plays */
+        for (b = 0; b < HALF_FRAMES; b += 32u) {
+#if FELUCCA_UAC
+            int32_t t[64];
+            for (i = 0; i < 64u; i++)
+                t[i] = o[2u * b + i] >> APP_OUT_SC;
+            uac_tap(t, 32u);                    /* the computer records what the speaker plays (16 bit) */
+#endif
+        }
         for (i = 0; i < HALF_WORDS; i++)
-            o[i] <<= 7;
+            o[i] <<= 7 - APP_OUT_SC;
         fm1_audio_ack_half();
     }
     in_audio = 0;

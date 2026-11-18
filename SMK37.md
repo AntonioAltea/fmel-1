@@ -31,8 +31,8 @@ Every control on the surface does one thing, always. A light means something is 
 | | |
 | --- | --- |
 | Keys | all 37, C3..C6 at OCTAVE 0; how hard you play is how loud the tape: SETUP's VELOCITY is how much (0%: every key as loud, the flute's within 1 dB, 50%: the softest 20 dB down, 100%: 40 dB); the SEQ's steps play at full level |
-| Pads, top row 1-6 | the SOUND: A FLUTE, B CHOIR, C CELLO, D VIBES, E SAX, F PIANO |
-| Pads, bottom row 9-14 | the LAYER's sound, the same columns (the lit one again: no layer) |
+| Pads, top row 1-5 | the SOUND: A FLUTE, B CHOIR, C CELLO, D VIBES, E PIANO (pad 6: nothing) |
+| Pads, bottom row 9-13 | the LAYER's sound, the same columns (the lit one again: no layer; pad 14: nothing) |
 | Pad 7 / 15, held | only the top row / only the bottom row heard |
 | Pad 8 | HOLD: a tap switches it; held, it is on (or off) only while held |
 | Pad 16 | HALF SPEED, the same way |

@@ -23,7 +23,6 @@ SPRITES = {"choir": ["choir_idle", "choir"],   # frame 0: silent; 1: singing
            "vibes": ["vibes_idle", "vibes_down", "vibes_1", "vibes_2"],   # 0: silent (mallets up); 1..3: playing
            "cello": ["cello_idle", "cello_1", "cello_2", "cello_3"],   # 0: silent (the bow up); 1..3: bowing
            "piano": ["piano_idle", "piano_1", "piano_2", "piano_3"],   # 0: silent (hands down); 1..3: playing
-           "sax": ["sax_idle", "sax_1", "sax_2", "sax_3"],   # 0: silent (the sax down); 1..3: playing (it rising)
            "tape": ["tape_idle_1", "tape_idle_2"] + [f"tape_{k}" for k in range(1, 7)]}   # the cassette (TAPE), a snake
                                                        # its tape: 0, 1: stopped (its tongue); 2..7: running (its head round)
 

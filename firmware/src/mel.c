@@ -22,7 +22,7 @@
  *   ARP    ARP     on / off and its page: MODE, RATE, OCTAVES, GATE
  *   SEQ    SEQ     16 steps of up to 4 notes: LENGTH, GATE, STEP, SWING; PLAY start / stop, REC record
  *                  (step recording: SEL is a rest); REC held 1 s clears the pattern
- *   PRESETS the sound: A FLUTE, B CHOIR, C CELLO, D VIBES, E SAX, F PIANO (a track selector: it stops at A and F; HOME goes
+ *   PRESETS the sound: A FLUTE, B CHOIR, C CELLO, D VIBES, E PIANO (a track selector: it stops at A and E; HOME goes
  *          round)   ALGORITHM the tempo, anywhere
  *   ENV    HOLD    the notes stay after you let go; the next chord replaces them
  *          held    ENV held 0.6 s: HALF SPEED on / off (as the M4000D's switch): the motor at half speed, the tapes an
@@ -33,20 +33,33 @@
  *
  * The sound: mel_fx.c (the tape, then EQ, VIBRATO, ECHO, REVERB). The screen: mel_ui.c. ARP and SEQ:
  * mel_seq.c. The tapes: firmware/gen/mel_tapes.h (tools/gen_tapes.py): block ADPCM (Erik37's format) at 11025 Hz, a root every 3-4 semitones
- * (the flute as IMA ADPCM, kind 3, on no low-pass: release 1.0's; the sax as 8-bit PCM packed without loss, kind 2; the piano: VCSL's four
- * keys at 22050 Hz, MEL_RATE, darkening as it rings).
+ * (the flute as IMA ADPCM, kind 3, on no low-pass: release 1.0's; the piano: six keys of the Salamander Grand as Erik37 plays them,
+ * 6-bit block ADPCM, kind 4, at 22050 Hz, MEL_RATE, darkening as it rings; kind 2, 8-bit PCM packed, was the sax's, out since 2026-11).
+ * kind 4: a header byte as kind 0's, then 32 6-bit codes (four in three bytes); 4 bits hissed under the piano's notes.
  * Integers only (no FPU, no libgcc): docs/RULES.md. */
 #define APP_NAME "MEL"
 #define SMK_MASTER_FADER 4                      /* (SMK-37: the fourth fader is the volume, not K1: mel_smk.h) */
 #define CV_MAX (240u * 124u)                    /* the stage is the biggest canvas */
+#define APP_OUT_SC 4                            /* 4 bits below Q15 from the voices to the DAC (platform.c): at Q15 the
+                                                 * rounding hissed at the end of the notes and under LOFI, ECHO and REVERB
+                                                 * (heard on the SMK-37, 2026-11-18) */
 #include "platform.c"
+static inline int32_t mulq(int32_t x, int32_t m, uint32_t sh)   /* x * m >> sh (sh >= 8) without overflow: m < 2^15, |x| < 2^23 */
+{
+    return (((x >> 8) * m) >> (sh - 8)) + (((x & 255) * m) >> sh);
+}
+static inline int32_t mulqz(int32_t x, int32_t m, uint32_t sh)   /* the same, toward zero (as tz: no DC creeps in) */
+{
+    int32_t r = mulq(x < 0 ? -x : x, m < 0 ? -m : m, sh);
+    return (x < 0) != (m < 0) ? -r : r;
+}
 
 typedef struct {
     uint32_t off, n, ls, ck;                    /* byte offset in MEL_DATA, samples, loop start, first checkpoint */
     uint8_t root, lo, hi;                       /* MIDI notes */
     uint8_t sh;                                 /* its rate: MEL_RATE >> sh (tape time stays in MEL_RATE samples) */
     uint8_t kind;                               /* 0 a tape (ADPCM); 1 SLOOP's SAMPLE engine (LOFI KEYS); 2 a tape as
-                                                 * 8-bit PCM, packed, at gain / 32; 3 a tape as IMA ADPCM */
+                                                 * 8-bit PCM, packed, at gain / 32; 3 a tape as IMA ADPCM; 4 as 0 in 6 bits, at gain / 32 */
     uint8_t gain;                               /* its level, Q5 */
     uint8_t lidx;                               /* the decoder's step index at the loop start (kind 1; else 0) */
     uint16_t dk, d1k, pk;                       /* a sound that dies away (dk 0: it does not): its decay per tape
@@ -189,6 +202,23 @@ static int32_t adpcm_next(head_t *h)
             h->blk += 1u + 2u * w;
         return p * 256;
     }
+    if (z->kind == 4u) {                        /* 6-bit block ADPCM (the piano): 32 samples in 25 bytes */
+        const uint8_t *blk = &MEL_DATA[z->off + (h->pos >> 5) * 25u];
+        uint32_t bit = (h->pos & 31u) * 6u, hd = blk[0];
+        b = (uint32_t)(blk[1u + (bit >> 3)] | blk[2u + (bit >> 3)] << 8) >> (bit & 7u);
+        code = b & 63u;
+        p = ((BLK_FILT[hd >> 4][0] * h->pred + BLK_FILT[hd >> 4][1] * h->idx + 32) >> 6)
+            + ((int32_t)(code ^ 32u) - 32) * (1 << (hd & 15u));
+        h->idx = h->pred;
+        h->pred = p > 32767 ? 32767 : p < -32768 ? -32768 : p;
+        if (++h->pos >= z->n) {
+            uint32_t ck = MEL_CKS[z->ck + z->ls / MEL_CK];
+            h->pos = z->ls;
+            h->pred = (int16_t)(ck & 0xFFFFu);
+            h->idx = (int16_t)(ck >> 16);
+        }
+        return h->pred;
+    }
     if (z->kind == 0u) {                        /* block ADPCM; pred, idx: the last two samples */
         const uint8_t *blk = &MEL_DATA[z->off + (h->pos >> 5) * 17u];
         uint32_t i = h->pos & 31u, hd = blk[0];
@@ -242,7 +272,7 @@ static void head_start(head_t *h, const mel_zone_t *z, uint32_t t, int32_t gain,
         h->blk = ck >> 16;
     } else {
         h->pred = (int16_t)(ck & 0xFFFFu);
-        h->idx = z->kind ? (int32_t)(ck >> 16) : (int16_t)(ck >> 16);   /* (IMA: its step index; blocks: s2) */
+        h->idx = z->kind && z->kind != 4u ? (int32_t)(ck >> 16) : (int16_t)(ck >> 16);   /* (IMA: its step index; blocks: s2) */
     }
     h->frac = 0;
     h->gain = gain;
@@ -345,7 +375,7 @@ static uint32_t head_run(head_t *h, uint32_t step, int32_t *acc, uint32_t n, int
             y = (y >> MEL_PNO_BITS) << MEL_PNO_BITS;            /* BITS */
             y = pno_tanh(y + (((y >> 2) * MEL_PNO_DRV) >> 11));  /* DRV */
             lp += ((y - lp) * MEL_PNO_CUT) >> 15;               /* CUT */
-            acc[i] += (((lp * g) >> 15) * gz) >> 5;
+            acc[i] += (((lp * g) >> 15) * gz) >> (5 - APP_OUT_SC);
         }
         h->lp = lp;
         h->frac = frac;
@@ -358,8 +388,9 @@ static uint32_t head_run(head_t *h, uint32_t step, int32_t *acc, uint32_t n, int
     }
     if (h->z->dk)
         g = (g * (h->dg >> 9)) >> 15;
-    if (h->z->kind == 2u)
-        g = (g * h->z->gain) >> 5;              /* (PCM: stored near full scale, its level here) */
+    if (h->z->kind == 2u || h->z->kind == 4u)
+        g = (g * h->z->gain) >> 5;              /* (PCM: stored near full scale, its level here; 6-bit: its level on top,
+                                                 * up to 2 x: g * y stays inside 31 bits) */
     if (h->z->lpred && (h->age += n) > FS / 10u)   /* the brightness: from 0.1 s ~0.5 s to the floor (per 32 frames) */
         h->bk -= ((h->bk - h->z->lpred) * 95) >> 16;
     for (i = 0; i < n; i++) {
@@ -390,7 +421,7 @@ static uint32_t head_run(head_t *h, uint32_t step, int32_t *acc, uint32_t n, int
             h->lp += (e + ((e >> 31) & 32767)) >> 15;
             y = h->lp;
         }
-        acc[i] += (y * g) >> 15;
+        acc[i] += (y * g) >> (15 - APP_OUT_SC);
     }
     h->frac = frac;
     h->s[0] = a;
@@ -448,8 +479,8 @@ static void voice_sub(uint32_t vi, int32_t *mix, int32_t *mixt, int32_t g16, int
                        32767, tpos[note]);
     da = (a1 - a0) / (int32_t)SUB;
     for (a = a0, i = 0; i < SUB; i++, a += da) {
-        mix[i] += (acc[0][i] * (a >> 9)) >> 15;
-        mixt[i] += (acc[1][i] * (a >> 9)) >> 15;
+        mix[i] += mulq(acc[0][i], a >> 9, 15);     /* (x * m >> 15 for x past 2^16: APP_OUT_SC's bits) */
+        mixt[i] += mulq(acc[1][i], a >> 9, 15);
     }
     voice[vi].amp = a1;
     if (tpos[note] + ran >= TAPE_LEN) {
@@ -460,16 +491,16 @@ static void voice_sub(uint32_t vi, int32_t *mix, int32_t *mixt, int32_t g16, int
         tpos[note] += ran;
 }
 
-static int32_t sat(int32_t x)                   /* the tape's saturation, 2 x full scale -> full scale */
+static int32_t sat_f(int32_t x)                 /* the saturation, 2 x full scale -> full scale, at APP_OUT_SC's finer scale */
 {
     uint32_t a = (uint32_t)(x < 0 ? -x : x), i, f;
     int32_t y;
-    if (a >= 65536u)
-        y = 32767;
+    if (a >= (65536u << APP_OUT_SC))
+        y = 32767 << APP_OUT_SC;
     else {
-        i = a >> 8;
-        f = a & 255u;
-        y = (int32_t)MEL_SAT[i] + ((((int32_t)MEL_SAT[i + 1u] - (int32_t)MEL_SAT[i]) * (int32_t)f) >> 8);
+        i = a >> (8 + APP_OUT_SC);
+        f = a & ((256u << APP_OUT_SC) - 1u);
+        y = ((int32_t)MEL_SAT[i] << APP_OUT_SC) + ((((int32_t)MEL_SAT[i + 1u] - (int32_t)MEL_SAT[i]) * (int32_t)f) >> 8);
     }
     return x < 0 ? -y : y;
 }
@@ -522,9 +553,11 @@ static void app_audio(int32_t *out, uint32_t n)
         for (v = 0; v < NV; v++)
             voice_sub(v, mix + b, mixt + b, g16, drift, atk, relk);
     }
+    for (i = 0; i < n; i++)
+        mixt[i] >>= APP_OUT_SC;                 /* (the tapes' bus at Q15: its filter's products) */
     tape_lp(mixt, n);                           /* (the tapes' bus, its images gone) */
     for (i = 0; i < n; i++)
-        mix[i] += mixt[i];
+        mix[i] += mixt[i] << APP_OUT_SC;
     for (i = 0; i < 128u; i++)                  /* the tapes not held run back */
         held[i] = 0;
     for (v = 0; v < NV; v++) {
@@ -551,14 +584,12 @@ static void smk_init(void);
 #endif
 static uint32_t ages;
 
-static uint32_t t_hit, n_hit;                   /* (the screen) when a note last started: the ECHO's and REVERB's graphs;
-                                                 * how many have (the sax: every other one) */
+static uint32_t t_hit;                          /* (the screen) when a note last started: the ECHO's and REVERB's graphs */
 static void note_on(uint32_t note)
 {
     uint32_t v, pick = 0, best = 0xFFFFFFFFu;
     int st = struck();
     t_hit = fm1_ms;
-    n_hit++;
     for (v = 0; v < NV && !st; v++)         /* its own voice still sounding: the tape just goes on (the piano: a
                                                  * new strike in a voice of its own, the last one dying away) */
         if ((voice[v].busy || voice[v].gate) && voice[v].note == note) {
@@ -649,16 +680,23 @@ static const int16_t PINFO[NP][4] = {           /* lo, hi, default, step */
     {0, 5, 0, 1},
 };
 
-#define SET_VER 15u                             /* (14: as 15, E PIANO, F SAX; 13: as 14, VELOCITY's place unused; 11, 12: five sounds, before the SAX; 11: the old EQ, LOW MID FREQ HIGH where SPEAKER is; 10: before COLOUR; 7 .. 9: as 10, but the piano's PLAY (7: the
+#define SET_VER 16u                             /* (13 .. 15: six sounds, the SAX too: 15 E SAX, F PIANO; 14: E PIANO, F SAX; 13: as 14, VELOCITY's place unused; 11, 12: five sounds, before the SAX; 11: the old EQ, LOW MID FREQ HIGH where SPEAKER is; 10: before COLOUR; 7 .. 9: as 10, but the piano's PLAY (7: the
                                                  * tapes', 8, 9: an earlier piano's) starts again from its own) */
 #define NPLAY 4u                                /* PLAY's TONE PITCH ATTACK RELEASE: each sound its own */
 #define NSETS12 5u                              /* the sounds in settings before 13 */
+#define NSETS15 6u                              /* the sounds in settings 13 .. 15 (the SAX among them) */
 typedef struct {
     uint8_t ver, np, half, rsv;                 /* half: HALF SPEED (a reserved byte before: older settings load, off) */
     int16_t p[NP];
     uint8_t steps[16][4];                       /* the pattern: up to 4 notes a step, 0 = none */
     int16_t play[MEL_NSETS][NPLAY];             /* every sound's PLAY (the one playing: in p, here when it changes) */
 } mel_set_t;
+typedef struct {                                /* versions 13 .. 15, six sounds (the SAX): they load, the SAX's left out */
+    uint8_t ver, np, half, rsv;
+    int16_t p[NP];
+    uint8_t steps[16][4];
+    int16_t play[NSETS15][NPLAY];
+} mel_set15_t;
 typedef struct {                                /* versions 11, 12, five sounds: they load */
     uint8_t ver, np, half, rsv;
     int16_t p[NP];
@@ -982,14 +1020,20 @@ static int16_t play_ok(uint32_t k, int32_t v)  /* a stored PLAY value, or its de
 {
     return (int16_t)(v >= PINFO[P_TONE + k][0] && v <= PINFO[P_TONE + k][1] ? v : PINFO[P_TONE + k][2]);
 }
-static uint32_t old_set(uint32_t k)            /* settings before 15: E PIANO, F SAX (the same swap both ways) */
+static int32_t old_set(uint32_t ver, uint32_t k)   /* a sound stored by settings 13 .. 15 -> now (-1: the SAX, gone) */
 {
-    return k == 4u ? 5u : k == 5u ? 4u : k;
+    uint32_t sax = ver == 15u ? 4u : 5u;        /* (15: E SAX, F PIANO; 13, 14: E PIANO, F SAX) */
+    return k == sax ? -1 : (int32_t)(k > sax ? k - 1u : k);
+}
+static uint32_t new_set(uint32_t ver, uint32_t st)   /* where settings 13 .. 15 stored sound st's PLAY */
+{
+    return ver == 15u && st >= 4u ? st + 1u : st;
 }
 static void app_init(void)
 {
     uint32_t k, n = 0;
-    static mel_set_t s;                         /* (an older version loads into its start) */
+    static mel_set15_t s;                       /* (the biggest: every version loads into its start) */
+    mel_set_t *u = (mel_set_t *)(void *)&s;
     mel_set12_t *r = (mel_set12_t *)(void *)&s;
     mel_set10_t *q = (mel_set10_t *)(void *)&s;
     mel_set6_t *o = (mel_set6_t *)(void *)&s;
@@ -1001,8 +1045,10 @@ static void app_init(void)
         set.p[k] = PINFO[k][2];
     set.ver = SET_VER;
     set.np = NP;
-    if (!settings_load(&s, sizeof s) && s.ver >= 13u && s.ver <= SET_VER && s.np == NP) {   /* (else: the defaults) */
-        n = NP; p = s.p; st = &s.steps[0][0]; pl = s.play;
+    if (!settings_load(u, sizeof *u) && u->ver == SET_VER && u->np == NP) {   /* (else: the defaults) */
+        n = NP; p = u->p; st = &u->steps[0][0]; pl = u->play;
+    } else if (!settings_load(&s, sizeof s) && s.ver >= 13u && s.ver <= 15u && s.np == NP) {
+        n = NP; p = s.p; st = &s.steps[0][0]; pl = s.play; npl = NSETS15;
     } else if (!settings_load(r, sizeof *r) && (r->ver == 11u || r->ver == 12u) && r->np == NP) {
         n = NP; p = r->p; st = &r->steps[0][0]; pl = r->play; npl = NSETS12;
     } else if (!settings_load(q, sizeof *q) && q->ver >= 7u && q->ver <= 10u && q->np == NP - 1u) {
@@ -1015,16 +1061,18 @@ static void app_init(void)
         for (k = 0; k < n; k++)
             if (p[k] >= PINFO[k][0] && p[k] <= PINFO[k][1])
                 set.p[k] = p[k];
-        if (s.ver < 15u) {                      /* (E was the PIANO, F the SAX) */
-            set.p[P_SOUND] = (int16_t)old_set((uint32_t)PV(P_SOUND));
-            if (PV(P_BSND)) set.p[P_BSND] = (int16_t)(old_set((uint32_t)PV(P_BSND) - 1u) + 1u);
+        if (s.ver >= 13u && s.ver <= 15u) {     /* (six sounds: the SAX's place out; the SAX itself: A, no layer) */
+            int32_t a = p[P_SOUND] >= 0 && p[P_SOUND] < (int32_t)NSETS15 ? old_set(s.ver, (uint32_t)p[P_SOUND]) : -1;
+            int32_t b = p[P_BSND] > 0 && p[P_BSND] <= (int32_t)NSETS15 ? old_set(s.ver, (uint32_t)p[P_BSND] - 1u) : -1;
+            set.p[P_SOUND] = (int16_t)(a < 0 ? 0 : a);   /* (stored as they were: out of today's range, not checked above) */
+            set.p[P_BSND] = (int16_t)(b + 1);
         }
         for (k = 0; k < 64u; k++)
             set.steps[k / 4u][k % 4u] = st[k] < 128u ? st[k] : 0u;
     }
     for (k = 0; k < MEL_NSETS * NPLAY; k++) {   /* every sound's PLAY: its own, or (new) as PLAY was; the piano's
                                                  * from its own (before 8 it had the tapes') */
-        uint32_t st = k / NPLAY, i = k % NPLAY, os = n && s.ver < 15u ? old_set(st) : st;   /* (where it was stored) */
+        uint32_t st = k / NPLAY, i = k % NPLAY, os = n && s.ver >= 13u && s.ver <= 15u ? new_set(s.ver, st) : st;   /* (where it was stored) */
         set.play[st][i] = pl && os < npl && (s.ver >= 10u || !MEL_SET_STRUCK[st]) ? play_ok(i, pl[os][i])
                         : n && !MEL_SET_STRUCK[st] ? set.p[P_TONE + i] : (int16_t)MEL_SET_PLAY[st][i];
     }

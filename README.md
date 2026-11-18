@@ -16,7 +16,15 @@ It runs on the M-Vave FM-1 and the SMK-37 (Pro, Elite, MKE-P37). SMK-37 controls
 
 ## Sounds
 
-A FLUTE, B CHOIR, C CELLO, D VIBES, E SAX: Mellotron M400S tapes. F PIANO: a Steinway B.
+A FLUTE, B CHOIR, C CELLO, D VIBES: Mellotron M400S tapes. E PIANO: the Salamander Grand (a Yamaha C5), as Erik37 plays it.
+
+## Next (in develop, not released yet)
+
+- PIANO: six keys of the Salamander Grand, rendered by genkigenki's Erik37 engine, in 6-bit ADPCM: no hiss under the notes. It is E now.
+- Less hiss: the sound keeps 4 more bits from the voices to the DAC (through LOFI, ECHO, REVERB and the limiter). The hiss at the end of the notes, under LOFI with HISS at 0, and from the reverb is gone. USB audio stays 16-bit.
+- LOFI and FX in and out: their fade now gets all the way (it stopped just short).
+- SAX: out, to make room for the piano. Saved settings follow: a saved SAX comes back as FLUTE, a SAX layer as none.
+- SMK-37: pads 1-5 are the sounds, 9-13 their layers; 6 and 14 do nothing.
 
 ## New in 1.3
 
@@ -56,20 +64,21 @@ They are his work, not mine, and not under this repository's GPL licence. His te
 ([KVR, 4 May 2021](https://www.kvraudio.com/forum/viewtopic.php?t=561309)): "they are free to use, but cannot be used
 in any commercial, for profit software." FMEL-1 is free and not for profit, so it carries them: packed at 11025 Hz,
 a few seconds of each, as block ADPCM in genkigenki's [Erik37](https://github.com/genkigenki/erik37) format (the flute
-as IMA ADPCM, the sax as packed 8-bit PCM) in `firmware/gen/mel_tapes.h`, and so inside every build (`mel*.fwsc`, the web version).
+as IMA ADPCM) in `firmware/gen/mel_tapes.h`, and so inside every build (`mel*.fwsc`, the web version).
 
 So: share FMEL-1 freely, but don't sell it, nor anything with these tapes in it. Thank you, Bernie.
 
-The sixth sound, F PIANO, is not a Mellotron tape: it is four keys of a Steinway B from Versilian Studios'
-[VCSL](https://github.com/sgossner/VCSL) (public domain, CC0), as [SLOOP](https://github.com/isod89/sloop-fm1) cut
-them, played clean: an octave up from the keys, 1 s of each at 22050 Hz as 8-bit PCM (cleaner than the tapes' ADPCM), each
-key's own decay going on as it rings; about 88 KB.
+The fifth sound, E PIANO, is not a Mellotron tape: it is the Salamander Grand Piano V3 (a Yamaha C5 recorded by
+Alexander Holm, CC BY 3.0) as genkigenki's [Erik37](https://github.com/genkigenki/erik37) cut it into its bank and as
+its engine plays it: six keys, C3 to E5, struck at velocity 80. FMEL-1 plays them clean: an octave up from the keys,
+0.75 s of each at 22050 Hz in 6-bit block ADPCM (in 4 bits it hissed under the notes), each key's own decay going on as
+it rings; about 77 KB.
 
 To pack the tapes again (another selection, other lengths), fetch his originals (from his old site, via the Wayback
 Machine) and run the packer:
 
     tools/get_tapes.sh                                  # into tapes/, which git ignores
-    tools/get_piano.sh                                  # the piano (SLOOP's), also into tapes/
+    tools/get_piano.sh                                  # the piano (Erik37's bank, rendered), also into tapes/
     tools/gen_tapes.py firmware/gen/mel_tapes.h
 
 ## Credits
