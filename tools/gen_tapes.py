@@ -15,8 +15,9 @@ semitones off), each:
   - from its onset (the head meeting the tape stays in), as long as the budget allows;
   - with a loop over the end, crossfaded in the samples (equal power), so a note can sound for
     ever (MEL's "inf" tape) as well as for the 8 s of a real tape;
-  - block ADPCM, 4 bit, with the decoder's state every CK samples (MEL_CK): a note can start
-    anywhere on its tape (a key pressed again before its tape is back) and the loop jumps exactly.
+  - block ADPCM, 4 bit (6 bit: BITS6, the vibraphone and the piano), with the decoder's state every CK samples
+    (MEL_CK): a note can start anywhere on its tape (a key pressed again before its tape is back) and the loop jumps
+    exactly.
 The flute (IMA) is release 1.0's, to the byte: IMA ADPCM, its 12 tapes of 1.72 s, its levels evened half way, its loops
 as they were (blind test 2026-11-04: its 8-bit, fewer-tape remake of 1.1 had a whoosh on its low keys, and nothing else
 sounded like it). The sax (PCM8) is 8-bit PCM packed without loss (pack8).
@@ -52,8 +53,9 @@ PCM8 = {"Tenor_Sax"}                               # sets stored as 8-bit PCM (k
                                                    # (blind tests, 2026-10-30: the sax; the choir, the cello, the
                                                    # vibraphone and the piano as clean in blocks)
 DARKEN = {"Piano"}                                 # sets that darken as they ring (their zones' brightness floor: lpred)
-BITS6 = {"Piano"}                                  # sets in 6-bit block ADPCM (kind 4: 32 samples in 25 bytes; the piano:
-                                                   # in 4 bits it hissed under its notes, blind test 2026-11-18)
+BITS6 = {"Piano", "Vibes"}                         # sets in 6-bit block ADPCM (kind 4: 32 samples in 25 bytes; the piano:
+                                                   # in 4 bits it hissed under its notes, blind test 2026-11-18; the
+                                                   # vibraphone: over its 4-bit self, longer, more or brighter tapes, 2026-11-19)
 SHIFT = {"Piano": 0}                               # sets at RATE >> SHIFT (the firmware steps them so); the rest at
 SHIFT_ELSE = 1                                     # RATE >> 1: the tapes at 11025 Hz, the piano at 22050
 UPCUT = set()                                      # (none now) sets whose notes well above their tape's root play through its band's
