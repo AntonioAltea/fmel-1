@@ -33,7 +33,7 @@
  *
  * The sound: mel_fx.c (the tape, then EQ, VIBRATO, ECHO, REVERB). The screen: mel_ui.c. ARP and SEQ:
  * mel_seq.c. The tapes: firmware/gen/mel_tapes.h (tools/gen_tapes.py): block ADPCM (Erik37's format) at 11025 Hz, a root every 3-4 semitones
- * (the flute as IMA ADPCM, kind 3, on no low-pass: release 1.0's; the piano: six keys of the Salamander Grand as Erik37 plays them,
+ * (the flute as IMA ADPCM, kind 3: release 1.0's tapes, low-passed as the others since 2026-11-19; the piano: six keys of the Salamander Grand as Erik37 plays them,
  * 6-bit block ADPCM, kind 4, at 22050 Hz, MEL_RATE, darkening as it rings; kind 2, 8-bit PCM packed, was the sax's, out since 2026-11).
  * kind 4: a header byte as kind 0's, then 32 6-bit codes (four in three bytes); 4 bits hissed under the piano's notes.
  * Integers only (no FPU, no libgcc): docs/RULES.md. */
@@ -335,8 +335,9 @@ static void voice_start(uint32_t vi)
     voice[vi].busy = 1;
 }
 
-/* the bus a tape plays on: 1, low-passed (tape_lp), but the flute's (kind 3: as release 1.0) */
-#define TAPE_BUS(z) ((z)->sh != 0u && (z)->kind != 3u)
+/* the bus a tape plays on: 1, low-passed (tape_lp), the flute's too (its images above 5.5 kHz: a blind duel,
+ * 2026-11-19, put any low-pass over none, and none of four low-passes over another) */
+#define TAPE_BUS(z) ((z)->sh != 0u)
 
 /* the head's samples into acc (n frames), at gm (Q15) of its level (and, a sound that dies away, as far as it has);
  * step and t, the tape samples it read: MEL_RATE's. A tape: 4-point Hermite (smooth: none of linear's fizz) */
@@ -393,7 +394,7 @@ static uint32_t head_run(head_t *h, uint32_t step, int32_t *acc, uint32_t n, int
     return ran << sh;
 }
 
-/* the tapes (11025 Hz; but the flute) and the 22050 Hz zones go to two buses: the tapes' is low-passed (tape_lp) after the heads'
+/* the tapes (11025 Hz) and the 22050 Hz zones go to two buses: the tapes' is low-passed (tape_lp) after the heads'
  * Hermite, whose images of an 11025 Hz tape (-31 dB above 5.6 kHz) were heard as grain from the first moment */
 static void voice_sub(uint32_t vi, int32_t *mix, int32_t *mixt, int32_t g16, int32_t drift, int32_t atk, int32_t relk)
 {
