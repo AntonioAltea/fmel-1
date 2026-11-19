@@ -151,7 +151,10 @@ static void app_audio(int32_t *out, uint32_t n)
 
 - Runs in the audio interrupt, every 5.8 ms, with `n` = 256 frames at **44.1 kHz** (`FS`).
 - `out` is `L R L R ...`, **already zero**: add your sound to it. Full scale is **±32767** (Q15); more is clipped.
-- After you: the MASTER knob, the clip, the USB audio stream (the computer records exactly this), the DAC.
+  With `APP_OUT_SC` n (see [Build options](#build-options)) your samples carry n more bits: full scale is
+  `32767 << n`, and the quiet ends of your sound (a fading tail, a reverb) keep their detail to the DAC.
+- After you: the MASTER knob (ramped across each block, so moving it does not rasp), the clip, the USB audio stream
+  (the computer records exactly this, in 16 bit: with `APP_OUT_SC` the extra bits are dithered away, TPDF), the DAC.
   The DAC gets it 6 dB under its full scale, so the FM-1's output stage does not distort.
 - Keep it fast and simple: no flash, no screen, no waiting. Talk to the main loop through `volatile` variables
   (one writer each). If a render runs late the sound breaks up; see [RULES.md](RULES.md).
@@ -241,6 +244,7 @@ In platform.c (or before `#include "platform.c"` where it says `#ifndef`):
 | `FELUCCA_CDC` | 0 | a USB serial console for debugging (some hosts then hide the audio; see usb.c) |
 | `FELUCCA_OTA` | 1 | the updater. **Leave it on**: without it nothing can install over your firmware but the rescue |
 | `CV_MAX` | 240 x 64 | the biggest canvas, in pixels |
+| `APP_OUT_SC` | 0 | bits below Q15 in `app_audio`'s samples (0..7; MEL: 4): kept through the MASTER knob to the 24-bit DAC |
 
 The app is built with `-Os`. Leave it so: with `-O2` (the unity build puts usb.c in it) the FM-1's USB-MIDI IN babbled
 on the device and the hub dropped the port (OberVave, 2026-10-13; which line -O2 breaks is not known).

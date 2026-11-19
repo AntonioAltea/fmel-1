@@ -165,8 +165,13 @@ static void run_ms(void)
         for (i = 0; i < 2u * HALF_FRAMES; i++)
             blk[i] = 0;
         app_audio(blk, HALF_FRAMES);
+        static int32_t mg8 = 2048 << 8;                          /* as platform.c: MASTER ramped across the half */
+        int32_t d = master_q12 - (mg8 >> 8);
         for (i = 0; i < 2u * HALF_FRAMES; i++) {                 /* as platform.c: MASTER, the clip (APP_OUT_SC's bits kept) */
-            int32_t x = blk[i], v = (((x >> 8) * master_q12) >> 4) + (((x & 255) * master_q12) >> 12);
+            int32_t x = blk[i], g, v;
+            if (!(i & 1u)) mg8 += d;
+            g = mg8 >> 8;
+            v = (((x >> 8) * g) >> 4) + (((x & 255) * g) >> 12);
             v = v > (32767 << APP_OUT_SC) ? 32767 << APP_OUT_SC : v < -(32767 << APP_OUT_SC) ? -(32767 << APP_OUT_SC) : v;
             ring[(ring_w * 2u + i) % (RING * 2u)] = (float)v * (1.0f / (float)(32768 << APP_OUT_SC));
         }

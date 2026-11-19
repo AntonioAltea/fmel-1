@@ -11,7 +11,7 @@
  *             bottom row heard. 8 HOLD, 16 HALF SPEED (lit: on):
  *             a tap switches it, held it is the other way only while held
  *             A sound's pad is dark until chosen, then its colour, brighter with what it plays
- *   faders    as the signal runs: MIX (up: the top row, down: the bottom), LOFI and FX (how much), VOLUME. Where a
+ *   faders    as the signal runs: MIX (up: the bottom row, down: the top), LOFI and FX (how much), VOLUME. Where a
  *             fader is, is the value (the four are not saved)
  *   knobs     K5..K8 the page's four (the plate); K1 TONE, K2 SELECT (the hand on the reel), K3 TEMPO, K4 PITCH
  *   wheels    pitch = the motor (+-2 semitones), mod = the vibrato's DEPTH (up to all of it); the PEDAL jack = sustain (either polarity)
@@ -191,9 +191,9 @@ static void smk_faders(void)
         char s[16];
         if (v == smk_fad_last[i]) continue;
         smk_fad_last[i] = (uint8_t)v;
-        if (i == 0u) {                          /* MIX: up the top row, down the bottom */
-            if (set_param(P_BMIX, 100 - ((int32_t)v * 100 + 63) / 127)) changed(PG_GROUP[page] == G_LAYER ? 1u : 99u);
-            if (!first) put_int(put(s, "MIX "), 100 - PV(P_BMIX), 0);
+        if (i == 0u) {                          /* MIX: up the bottom row, down the top */
+            if (set_param(P_BMIX, ((int32_t)v * 100 + 63) / 127)) changed(PG_GROUP[page] == G_LAYER ? 1u : 99u);
+            if (!first) put_int(put(s, "MIX "), PV(P_BMIX), 0);
         } else {
             int32_t a = (int32_t)(v * v * 32767u / (127u * 127u));   /* (squared: fine where it is little) */
             if (i == 1u) f_lofi_amt = a;

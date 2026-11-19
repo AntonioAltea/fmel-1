@@ -27,8 +27,7 @@ flattened out of the samples, so its loop is level; the zone carries the decay a
 tape runs: a held note dies as the real one does, and a note restarted mid-tape starts as quiet as the tape is.
 The piano (tools/get_piano.sh: six keys of the Salamander Grand Piano V3, CC BY 3.0, as Erik37's bank and engine play
 them) is not a Mellotron tape, and is played clean, in 6-bit block ADPCM (BITS6): FIXED_LEN of each key at 22050 Hz, outside the budget, its decay measured and put back by the firmware
-as the vibraphone's (DECAYS), struck anew at every press, an octave up from its keys (OCTAVE). (SLOOP_PIANO, empty now, still makes
-SLOOP's LOFI KEYS: its kind "piano", levelled and looped, played by mel.c as SLOOP's SAMPLE engine, kind 1.)
+as the vibraphone's (DECAYS), struck anew at every press, an octave up from its keys (OCTAVE).
 """
 import argparse
 import re
@@ -46,8 +45,6 @@ DECAYS = {"Vibes": 0.6, "Piano": 0}                           # sets that die aw
                                                    # measured; the firmware puts it back as the tape runs
 STEP = {"Cello": 4, "Vibes": 8, "Tenor_Sax": 4}   # sets with their own semitones between roots (else --step):
                                                    # the voices keep theirs, the plainer sounds bear more pitching
-SLOOP_PIANO = set()                                # sets made as SLOOP makes its piano (sloop_piano): every file a
-                                                   # root, outside the budget, played by mel.c as SLOOP's SAMPLE engine
 FIXED_LEN = {"Piano": 0.75, "MkII_Flute": 1.72}     # sets outside the budget, this long (s) a root
 IMA = {"MkII_Flute"}                               # sets as release 1.0 made them (kind 3; the top of this file says why)
 PCM8 = {"Tenor_Sax"}                               # sets stored as 8-bit PCM (kind 2, packed: pack8), near full scale,
@@ -68,18 +65,11 @@ STRUCK = {"Piano"}                                 # sets a key strikes anew: it
 PLAY = {"Piano": (100, 0, 0, 31)}                  # a set's own PLAY to start from (TONE PITCH ATTACK RELEASE; else
 PLAY_ELSE = (72, 0, 4, 18)                         # the tapes'): the piano TONE open, ATK 0 (its strike as recorded),
                                                    # REL 31 (the dampers: ~0.1 s)
-# SLOOP's LOFI KEYS (gen_samples.py EXTRA_PRESETS: SAMPLE BITS 45, CUT 78, DRV 30; ENV 0 108 0 60; LFO to pitch 1 at
-# RATE 38, a sine), as mel.c's constants for a kind 1 zone
-PNO_BITS = 45 // 10                                # bits taken off (eng_sample.c: sh = BITS / 10)
-PNO_DRV = 30 * 150                                 # s + (s >> 2) * PNO_DRV >> 11, into the tanh
-PNO_CUT = 4000 + ((78 << 8) * 28767 >> 15)         # its one-pole, Q15 (CUT 78: ~7.5 kHz)
-PNO_GAIN = 25                                      # its level, Q5: its first half second as loud as a tape's chord
 LEVEL_DB = {"Piano": 4.05}                         # (6-bit sets) their level on top, in their zones' gain: the piano's first
                                                    # half second as loud as the flute's chord (it was 4 dB under, 2026-11-18)
 OCTAVE = {"Piano": 1}                              # sets that sound octaves up from their keys (their zones' roots
                                                    # and ranges moved down: a key plays the sample of the key above)
 TARGET_RMS = 0.13                                # every set's sustain, full scale 1
-SLOOP_FS = 22050                                 # SLOOP's stored rate (gen_samples.py TR)
 NOTE = {"C": 0, "C#": 1, "D": 2, "D#": 3, "E": 4, "F": 5, "F#": 6, "G": 7, "G#": 8, "A": 9, "A#": 10, "B": 11}
 CK = 256                                         # samples between decoder states
 SRC_RATE = 44100
@@ -180,10 +170,6 @@ def loop(x, rate, grid=CK, even=True):
     y = x.copy()
     y[n - xf:] = (a * co + x[ls - xf:ls] * si) / (np.sqrt(1 + 2 * c * co * si) if even else 1)   # at the end it has become what precedes ls
     return y, ls
-
-
-
-
 
 
 def ima_encode(s):
@@ -336,80 +322,6 @@ def unpack8(d, n):
     return y
 
 
-def sloop_onset(x, rel=0.02):
-    """sampleio.py onset: the first sample over rel x its peak"""
-    thr = rel * max(1e-9, max(map(abs, x)))
-    return next((i for i, v in enumerate(x) if abs(v) > thr), 0)
-
-
-def sloop_resample(x, sr, to):
-    """sampleio.py resample: a crude anti-alias (the mean of ratio samples), then linear interpolation"""
-    if sr == to:
-        return x
-    k = max(1, int(round(sr / to)))
-    if k == 2:
-        x = [(a + b) / 2 for a, b in zip(x, x[1:])] + [x[-1] / 2]
-    elif k > 1:
-        x = [sum(x[i:i + k]) / k for i in range(len(x))]
-    step, out, p, last = sr / to, [], 0.0, len(x) - 1
-    while p < last:
-        i = int(p)
-        f = p - i
-        out.append(x[i] * (1 - f) + x[i + 1] * f)
-        p += step
-    return out
-
-
-def sloop_piano(path):
-    """SLOOP's gen_samples.py cc0_entries, kind "piano": from 16 samples before its onset, 1 s at 22050 Hz; its
-    attack as recorded, from 0.3 s levelled (its loudness every 20 ms taken out: the tone the envelope fades), looped
-    from the best start in 0.45-0.65 s to its end, crossfaded over 80 ms; to a peak of 30000 -> (int16 list, ls)"""
-    x = [float(v) for v in read_wav(path)]
-    x = x[max(0, sloop_onset(x) - 16):]
-    TR = SLOOP_FS
-    x = sloop_resample(x, SRC_RATE, TR)[:int(1.0 * TR)]
-    n = len(x)
-    ls, le, xf, a0 = int(0.55 * TR), n - 1, int(0.08 * TR), int(0.30 * TR)
-    w = int(0.02 * TR)
-    env = [max(1e-6, (sum(v * v for v in x[max(0, i - w):i + w]) / (2 * w)) ** 0.5) for i in range(0, n, w)]
-    ref = env[a0 // w]
-    x = [v * (ref / env[min(len(env) - 1, i // w)] if i >= a0 else 1.0) for i, v in enumerate(x)]
-    lo, hi = int(0.45 * TR), int(0.65 * TR)     # best_loop_start: its last xf samples most like the loop end's
-    tail = x[le - xf:le:4]
-    tn = sum(v * v for v in tail) ** 0.5 + 1e-9
-    best, ls = -2.0, (lo + hi) // 2
-    for c in range(lo, hi, 2):
-        seg = x[c - xf:c:4]
-        k = sum(a * b for a, b in zip(seg, tail)) / ((sum(v * v for v in seg) ** 0.5 + 1e-9) * tn)
-        if k > best:
-            best, ls = k, c
-    for i in range(xf):
-        a = i / xf
-        x[le - xf + i] = x[le - xf + i] * (1 - a) + x[ls - xf + i] * a
-    pk = max(1e-9, max(map(abs, x)))
-    return [int(v * 30000 / pk) for v in x], ls
-
-
-def ima_state(s, at):
-    """the IMA encoder's (predictor, step index) before sample at"""
-    pred, idx = 0, 0
-    for v in s[:at]:
-        step = IMA_STEP[idx]
-        d, code = int(v) - pred, 0
-        if d < 0:
-            code, d = 8, -d
-        vd = step >> 3
-        if d >= step:
-            code |= 4; d -= step; vd += step
-        if d >= step >> 1:
-            code |= 2; d -= step >> 1; vd += step >> 1
-        if d >= step >> 2:
-            code |= 1; vd += step >> 2
-        pred = max(-32768, min(32767, pred - vd if code & 8 else pred + vd))
-        idx = max(0, min(88, idx + IMA_IDX[code & 7]))
-    return pred, idx
-
-
 def decay_of(x, rate):
     """(peak sample, decay in dB/s after it) of a sound that dies away"""
     w = max(1, int(0.05 * rate))
@@ -434,32 +346,15 @@ def build(src, budget, step, rate, which):
         roots = [r for r in range(lo + st // 2, hi + 1, st)]
         if roots[-1] + st // 2 < hi:
             roots.append(hi)
-        if d in SLOOP_PIANO or (d in FIXED_LEN and d not in IMA):
+        if d in FIXED_LEN and d not in IMA:
             roots = sorted(files)
         plan.append((name, files, roots))
-    shares = [0.0 if d in SLOOP_PIANO or d in FIXED_LEN else DECAYS.get(d, 1.0) for d, _ in sets]
+    shares = [0.0 if d in FIXED_LEN else DECAYS.get(d, 1.0) for d, _ in sets]
     bps = [1.0 if d in PCM8 else BLKB / BLK * (1 + 8 / CK) for d, _ in sets]   # bytes a sample (+ the checkpoints)
     per0 = budget / sum(len(r) * w * b for (_, _, r), w, b in zip(plan, shares, bps))   # every tape as long
     out = {"sets": [], "zones": [], "data": bytearray(), "ck": []}
     for (d, _), (name, files, roots), share in zip(sets, plan, shares):
         z0 = len(out["zones"])
-        if d in SLOOP_PIANO:                     # SLOOP's piano: its own making, its zones played as SLOOP plays them
-            for i, r in enumerate(roots):
-                pcm, ls = sloop_piano(files[r])
-                data, cks = ima_encode(np.array(pcm, dtype=np.int16))
-                lp, li = ima_state(pcm, ls)
-                lo = roots[i - 1] + (r - roots[i - 1]) // 2 + 1 if i else 0
-                hi = r + (roots[i + 1] - r) // 2 if i + 1 < len(roots) else 127
-                up = 12 * OCTAVE.get(d, 0)
-                out["zones"].append(dict(off=len(out["data"]), n=len(pcm), ls=ls, ck=len(out["ck"]), root=r - up,
-                                         lo=max(0, lo - up) if i else 0, hi=hi - up if i + 1 < len(roots) else 127, sh=SHIFT.get(d, SHIFT_ELSE), kind=1, gain=PNO_GAIN, lpred=lp, lidx=li,
-                                         dk=0, d1k=32767, pk=0))
-                out["data"] += data
-                out["ck"] += cks
-            out["sets"].append((name, z0, len(roots), d in STRUCK))
-            out.setdefault("play", []).append(PLAY.get(d, PLAY_ELSE))
-            out.setdefault("upcut", []).append(d in UPCUT)
-            continue
         segs, decs = [], []
         sh = SHIFT.get(d, SHIFT_ELSE)
         zr = SRC_RATE / (SRC_RATE // rate << sh)    # this set's rate, Hz
@@ -519,12 +414,6 @@ def build(src, budget, step, rate, which):
         out.setdefault("play", []).append(PLAY.get(d, PLAY_ELSE))
         out.setdefault("upcut", []).append(d in UPCUT)
     return out, int(per0) // CK * CK
-
-
-def sloop_env_exp(v):
-    """SLOOP's gen_tables.py ENV_EXP[v]: an exponential's step per 32 frames, Q16, ~99 % of the way in 10000^(v/127) ms"""
-    tau = 10000 ** (v / 127) / 1000 / 4.6
-    return max(1, min(65535, int(65536 * (1 - np.exp(-32 / (tau * SRC_RATE))))))
 
 
 def tables():
@@ -601,9 +490,7 @@ def tables():
             arr("static const uint8_t MEL_SPK_DB[4 * 224]   /* EQ SPEAKER: its curve, per pixel, dB x 4 down */", spk, 16) +
             arr("static const uint8_t MEL_SPK_HARM[224]     /* BASS+: its harmonics' band, per pixel, 0..255 */", harm, 16) +
             arr("static const uint16_t MEL_TONE[101]    /* TONE -> one-pole coefficient, Q15 */", tone) +
-            arr("static const uint16_t MEL_SAT[257]     /* saturation: |x| / 2^8 of 2 x full scale -> Q15 */", sat) +
-            arr("static const uint16_t MEL_TANH[257]    /* tanh(x / 32768) x 32767, x = i x 256 (SLOOP's TANH_Q15) */",
-                [int(32767 * np.tanh(i / 256 * 2)) for i in range(257)]))
+            arr("static const uint16_t MEL_SAT[257]     /* saturation: |x| / 2^8 of 2 x full scale -> Q15 */", sat))
 
 
 def write(out, path, rate, per):
@@ -624,13 +511,6 @@ def write(out, path, rate, per):
          "static const uint8_t MEL_SET_UPCUT[MEL_NSETS] = {" + ", ".join(str(int(k)) for k in out["upcut"]) + "};   /* well above a root: its band's low-pass */",
          "static const int8_t MEL_SET_PLAY[MEL_NSETS][4] = {   /* its own PLAY to start from: TONE PITCH ATTACK RELEASE */",
          "    " + ", ".join("{" + ", ".join(str(v) for v in q) + "}" for q in out["play"]) + "};",
-         "/* a kind 1 zone (the piano): SLOOP's SAMPLE engine with LOFI KEYS (gen_tapes.py PNO_) */",
-         f"#define MEL_PNO_BITS {PNO_BITS}                   /* bits taken off */",
-         f"#define MEL_PNO_DRV {PNO_DRV}                  /* its drive into the tanh */",
-         f"#define MEL_PNO_CUT {PNO_CUT}                 /* its one-pole, Q15 */",
-         f"#define MEL_PNO_DEC {sloop_env_exp(108)}u                 /* its decay per 32 frames, Q16 (DEC 108: -40 dB in 2.5 s) */",
-         f"#define MEL_PNO_LFO {int(0.05 * 800 ** (38 / 127) * 32 / SRC_RATE * 2 ** 32)}u          /* its pitch LFO, a sine, per 32 frames (RATE 38: 0.37 Hz) */",
-         "#define MEL_PNO_LFO_C16 300               /* its depth, 1/16 cent (PIT 1: +-18.75 cents) */",
          "static const mel_zone_t MEL_ZONE[MEL_NZONES] = {"]
     for q in z:
         L.append(f"    {{{q['off']}u, {q['n']}u, {q['ls']}u, {q['ck']}u, {q['root']}, {q['lo']}, {q['hi']}, {q['sh']}, {q['kind']}, "

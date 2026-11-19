@@ -58,15 +58,14 @@ typedef struct {
     uint32_t off, n, ls, ck;                    /* byte offset in MEL_DATA, samples, loop start, first checkpoint */
     uint8_t root, lo, hi;                       /* MIDI notes */
     uint8_t sh;                                 /* its rate: MEL_RATE >> sh (tape time stays in MEL_RATE samples) */
-    uint8_t kind;                               /* 0 a tape (ADPCM); 1 SLOOP's SAMPLE engine (LOFI KEYS); 2 a tape as
+    uint8_t kind;                               /* 0 a tape (ADPCM); (1: SLOOP's SAMPLE engine, LOFI KEYS, gone); 2 a tape as
                                                  * 8-bit PCM, packed, at gain / 32; 3 a tape as IMA ADPCM; 4 as 0 in 6 bits, at gain / 32 */
     uint8_t gain;                               /* its level, Q5 */
-    uint8_t lidx;                               /* the decoder's step index at the loop start (kind 1; else 0) */
+    uint8_t lidx;                               /* (unused: 0) */
     uint16_t dk, d1k, pk;                       /* a sound that dies away (dk 0: it does not): its decay per tape
                                                  * sample (Q24) and per 1024 (Q15), from its peak (sample pk) */
-    int16_t lpred;                              /* the decoder's predictor at the loop start (kind 1, IMA); else
-                                                 * its brightness floor, the one-pole (Q15) a note darkens to
-                                                 * (0: it does not darken) */
+    int16_t lpred;                              /* its brightness floor, the one-pole (Q15) a note darkens to (0: it
+                                                 * does not darken) */
 } mel_zone_t;
 #include "mel_tapes.h"
 #include "mel_sprites.h"
@@ -96,7 +95,7 @@ typedef struct {                                /* a head on a tape: the decoder
     uint32_t blk;                               /* (kind 2) the byte of its block, from the zone's start */
     int32_t pred, idx, gain, s[4];              /* the last four samples (4-point Hermite between the middle two) */
     int32_t dg;                                 /* a sound that dies away: how far it has, 0..ONE */
-    int32_t lp;                                 /* (kind 1) its CUT's one-pole; (a zone that darkens) its brightness one-pole */
+    int32_t lp;                                 /* (a zone that darkens) its brightness one-pole */
     int32_t bk;                                 /* (a zone that darkens) that one-pole's coefficient now, Q15: 3 x the floor at the strike,
                                                  * from 0.1 s darkening to the zone's floor (lpred) in ~0.5 s, as Erik37's */
     uint32_t age;                               /* (a zone that darkens) frames since the strike */
@@ -109,6 +108,7 @@ static struct {
     volatile uint32_t trig;                     /* main: + 1 = (re)start on note, from where its tape is */
     volatile uint8_t note, gate;                /* main: the note; held (key, MIDI, HOLD or pedal) */
     volatile uint8_t busy;                      /* ISR: the voice has its note (sounding, or a held key at the end of its tape) */
+    uint8_t pnote;                              /* ISR: the note it sounds (taken for another one: the old one, fading) */
     volatile int32_t amp;                       /* ISR: the level now, 0..ONE */
     uint32_t seen, age;                         /* ISR: the last trig; main: when it started (stealing) */
     uint8_t ended, set, layer;                  /* ISR: the tape ran out; the sound its heads read (layer 0: none) */
@@ -129,7 +129,6 @@ static volatile int32_t p_reel16;               /* main -> ISR: the hand on the 
 static volatile uint8_t p_flick;                /* main -> ISR: its flicks so far (a change: a new one) */
 static volatile int8_t p_flick_dir;             /* .. the last one's way */
 static volatile int32_t reel16;                 /* ISR -> screen: the reel's pull now (with its inertia), 1/16 cents */
-static int32_t pno16;                           /* ISR: the piano's pitch LFO now (LOFI KEYS: a slow sine), 1/16 cents */
 
 static int32_t sine(uint32_t ph)                /* a full cycle over 2^32 -> -32767..32767 (Dinghy's parabola) */
 {
@@ -301,7 +300,7 @@ static uint32_t layer_note(uint32_t note, int32_t oct)   /* the layer's note, OC
 }
 static void voice_head(uint32_t vi)             /* the heads on the current sound's and layer's tracks, where the tape is */
 {
-    uint32_t st = p_sound % MEL_NSETS, ly = p_layer, note = voice[vi].note;
+    uint32_t st = p_sound % MEL_NSETS, ly = p_layer, note = voice[vi].pnote;
     int32_t g = G_TAPE;                         /* every key as loud (a level of its own per key, as a Mellotron's
                                                  * tapes, was heard as jumps), but the flute's, as release 1.0 */
     if (MEL_ZONE[MEL_SET_Z0[st]].kind == 3u)
@@ -326,6 +325,7 @@ static int struck(void)                        /* the piano is on either track: 
 static void voice_start(uint32_t vi)
 {
     uint32_t note = voice[vi].note, hsh = note * 2654435761u;
+    voice[vi].pnote = (uint8_t)note;
     voice[vi].det = (int32_t)(hsh >> 24) - 128;   /* this key's tape: its own tuning (DRIFT) */
     if (struck())
         tpos[note] = 0;                         /* the piano (on either track): a new strike, its tape from the start */
@@ -335,57 +335,17 @@ static void voice_start(uint32_t vi)
     voice[vi].busy = 1;
 }
 
-/* SLOOP's softclip: tanh(x / 32768) x 32767, between the table's points */
-static int32_t pno_tanh(int32_t x)
-{
-    int32_t a = x < 0 ? -x : x, i = a >> 8, y;
-    y = i >= 256 ? (int32_t)MEL_TANH[256]
-                 : (int32_t)MEL_TANH[i] + ((((int32_t)MEL_TANH[i + 1] - (int32_t)MEL_TANH[i]) * (a & 255)) >> 8);
-    return x < 0 ? -y : y;
-}
-
 /* the bus a tape plays on: 1, low-passed (tape_lp), but the flute's (kind 3: as release 1.0) */
 #define TAPE_BUS(z) ((z)->sh != 0u && (z)->kind != 3u)
 
 /* the head's samples into acc (n frames), at gm (Q15) of its level (and, a sound that dies away, as far as it has);
- * step and t, the tape samples it read: MEL_RATE's. A tape: 4-point Hermite (smooth: none of linear's fizz). The
- * piano (kind 1): as SLOOP's SAMPLE engine plays it (eng_sample.c), LOFI KEYS: linear, BITS, DRV into a tanh, CUT,
- * and its decay (DEC) from the strike */
+ * step and t, the tape samples it read: MEL_RATE's. A tape: 4-point Hermite (smooth: none of linear's fizz) */
 static uint32_t head_run(head_t *h, uint32_t step, int32_t *acc, uint32_t n, int32_t gm, uint32_t t)
 {
     uint32_t i, ran = 0, frac = h->frac, sh = h->z->sh;
     int32_t a = h->s[0], b = h->s[1], c = h->s[2], d = h->s[3], g = (h->gain * gm) >> 15;
     step >>= sh;                                /* (the zone's own samples from here) */
     t >>= sh;
-    if (h->z->kind == 1u) {
-        int32_t lp = h->lp, gz = h->z->gain;
-        g = (g * (h->dg >> 9)) >> 15;
-        for (i = 0; i < n; i++) {
-            int32_t y;
-            frac += step;
-            while (frac >= 65536u) {
-                frac -= 65536u;
-                a = b;
-                b = c;
-                c = d;
-                d = adpcm_next(h);
-                ran++;
-            }
-            y = b + (((c - b) * (int32_t)(frac >> 1)) >> 15);
-            y = (y >> MEL_PNO_BITS) << MEL_PNO_BITS;            /* BITS */
-            y = pno_tanh(y + (((y >> 2) * MEL_PNO_DRV) >> 11));  /* DRV */
-            lp += ((y - lp) * MEL_PNO_CUT) >> 15;               /* CUT */
-            acc[i] += (((lp * g) >> 15) * gz) >> (5 - APP_OUT_SC);
-        }
-        h->lp = lp;
-        h->frac = frac;
-        h->s[0] = a;
-        h->s[1] = b;
-        h->s[2] = c;
-        h->s[3] = d;
-        h->dg -= (int32_t)((((uint32_t)h->dg >> 16) * MEL_PNO_DEC) + ((((uint32_t)h->dg & 0xFFFFu) * MEL_PNO_DEC) >> 16));
-        return ran << sh;                       /* (DEC, per 32 frames: a SUB is CTL long, as in SLOOP) */
-    }
     if (h->z->dk)
         g = (g * (h->dg >> 9)) >> 15;
     if (h->z->kind == 2u || h->z->kind == 4u)
@@ -439,15 +399,19 @@ static void voice_sub(uint32_t vi, int32_t *mix, int32_t *mixt, int32_t g16, int
 {
     int32_t acc[2][SUB], a0, a1, a, da, c16;
     uint32_t i, ran, note;
-    if (voice[vi].trig != voice[vi].seen || (!voice[vi].busy && voice[vi].gate)) {
+    int steal = voice[vi].trig != voice[vi].seen && voice[vi].busy && voice[vi].amp > 0;   /* taken while it sounds */
+    if (!steal && (voice[vi].trig != voice[vi].seen || (!voice[vi].busy && voice[vi].gate))) {
         voice[vi].seen = voice[vi].trig;
         voice_start(vi);
     }
     if (!voice[vi].busy)
         return;
-    note = voice[vi].note;
+    note = voice[vi].pnote;
     a0 = voice[vi].amp;
-    if (voice[vi].gate && !voice[vi].ended)
+    if (steal)                                  /* the old note out in 4 SUBs (~3 ms), then the new one starts: cut
+                                                 * at once, a stolen voice clicked */
+        a1 = a0 - (ONE >> 2) < 0 ? 0 : a0 - (ONE >> 2);
+    else if (voice[vi].gate && !voice[vi].ended)
         a1 = a0 + atk > ONE ? ONE : a0 + atk;  /* the head meets the tape (ATTACK) */
     else {
         a1 = a0 - (((a0 >> 8) * (voice[vi].ended ? K_END : relk)) >> 8) - 64;
@@ -467,16 +431,13 @@ static void voice_sub(uint32_t vi, int32_t *mix, int32_t *mixt, int32_t g16, int
         acc[0][i] = acc[1][i] = 0;
     if (voice[vi].layer) {                      /* the sound and the layer, MIX between them */
         uint32_t ln = layer_note(note, voice[vi].loct);
-        ran = head_run(&voice[vi].h, step_of(((int32_t)note - voice[vi].h.z->root) * 1600 + c16 +
-                                             (voice[vi].h.z->kind == 1u ? pno16 : 0)), acc[TAPE_BUS(voice[vi].h.z)], SUB,
-                       p_ga, tpos[note]);
-        head_run(&voice[vi].h2, step_of(((int32_t)ln - voice[vi].h2.z->root) * 1600 + c16 + p_ldet16 +
-                                        (voice[vi].h2.z->kind == 1u ? pno16 : 0)), acc[TAPE_BUS(voice[vi].h2.z)], SUB,
-                 p_gb, tpos[note]);
+        ran = head_run(&voice[vi].h, step_of(((int32_t)note - voice[vi].h.z->root) * 1600 + c16),
+                       acc[TAPE_BUS(voice[vi].h.z)], SUB, p_ga, tpos[note]);
+        head_run(&voice[vi].h2, step_of(((int32_t)ln - voice[vi].h2.z->root) * 1600 + c16 + p_ldet16),
+                 acc[TAPE_BUS(voice[vi].h2.z)], SUB, p_gb, tpos[note]);
     } else
-        ran = head_run(&voice[vi].h, step_of(((int32_t)note - voice[vi].h.z->root) * 1600 + c16 +
-                                             (voice[vi].h.z->kind == 1u ? pno16 : 0)), acc[TAPE_BUS(voice[vi].h.z)], SUB,
-                       32767, tpos[note]);
+        ran = head_run(&voice[vi].h, step_of(((int32_t)note - voice[vi].h.z->root) * 1600 + c16),
+                       acc[TAPE_BUS(voice[vi].h.z)], SUB, 32767, tpos[note]);
     da = (a1 - a0) / (int32_t)SUB;
     for (a = a0, i = 0; i < SUB; i++, a += da) {
         mix[i] += mulq(acc[0][i], a >> 9, 15);     /* (x * m >> 15 for x past 2^16: APP_OUT_SC's bits) */
@@ -545,11 +506,6 @@ static void app_audio(int32_t *out, uint32_t n)
             reel16 += (t - reel16) >> (a > r ? 4 : 8);
         }
         g16 = p_tune16 + p_bend16 + fx_pitch16() + motor16 + reel16;
-        {                                       /* the piano's LFO: free-running, as SLOOP's part's */
-            static uint32_t ph;
-            ph += MEL_PNO_LFO;
-            pno16 = (sine(ph) * MEL_PNO_LFO_C16) >> 15;
-        }
         for (v = 0; v < NV; v++)
             voice_sub(v, mix + b, mixt + b, g16, drift, atk, relk);
     }
@@ -562,7 +518,7 @@ static void app_audio(int32_t *out, uint32_t n)
         held[i] = 0;
     for (v = 0; v < NV; v++) {
         if (voice[v].busy) {
-            held[voice[v].note] = 1;
+            held[voice[v].pnote] = 1;
             sum += voice[v].amp >> 9;
         }
     }

@@ -22,6 +22,12 @@ run "FM-1 app on the host: the default script plays, screens and sound" sh tests
 run "SMK-37 app on the host: the default script" env BOARD=smk37 sh tests/run_host.sh
 run "FM-1 MIDI: USB, the TRS jack, a clock, the channel" sh tests/run_host.sh tests/scripts/midi.txt
 run "SMK-37: velocity, a pad, an outer key, the pitch wheel" env BOARD=smk37 sh tests/run_host.sh tests/scripts/smk37.txt
+for b in 0 1; do
+    $CC -DDINGHY_HOST -DBOARD_SMK37=$b -DAPP_VER='"dev"' -Ifirmware/hal -Ifirmware/src -Ifirmware/gen -Ibuild/gen \
+        -o "$OUT/mel_test_$b" tests/mel_test.c -lm
+    run "MEL (BOARD_SMK37=$b): the tapes decode onto their checkpoints, older settings load, full tilt never wraps" \
+        "$OUT/mel_test_$b"
+done
 
 $CC -DBOARD_SMK37=1 -Ifirmware/hal -o "$OUT/smk_flash_test" tests/smk_flash_test.c
 run "SMK-37 flash map: settings, blobs, owner tag, slots in the store; never the head, BTIF/USRTRIM, USR, key_mac" "$OUT/smk_flash_test"

@@ -23,6 +23,9 @@ A FLUTE, B CHOIR, C CELLO, D VIBES: Mellotron M400S tapes. E PIANO: the Salamand
 - PIANO: six keys of the Salamander Grand, rendered by genkigenki's Erik37 engine, in 6-bit ADPCM: no hiss under the notes. It is E now.
 - Less hiss: the sound keeps 4 more bits from the voices to the DAC (through LOFI, ECHO, REVERB and the limiter). The hiss at the end of the notes, under LOFI with HISS at 0, and from the reverb is gone. USB audio stays 16-bit.
 - LOFI and FX in and out: their fade now gets all the way (it stopped just short).
+- VOLUME: moving it no longer rasps (it changed in steps every 5.8 ms; now it glides).
+- More than 12 notes at once: the voice taken for the new note fades out in 3 ms instead of stopping dead (a click).
+- USB audio: the quiet ends (tails, reverb) are dithered to 16 bit instead of cut, so they fade out cleanly.
 - SAX: out, to make room for the piano. Saved settings follow: a saved SAX comes back as FLUTE, a SAX layer as none.
 - SMK-37: pads 1-5 are the sounds, 9-13 their layers; 6 and 14 do nothing.
 

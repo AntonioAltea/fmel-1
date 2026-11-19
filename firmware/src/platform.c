@@ -25,6 +25,7 @@
 #ifndef APP_OUT_SC
 #define APP_OUT_SC 0
 #endif
+_Static_assert(APP_OUT_SC >= 0 && APP_OUT_SC <= 7, "APP_OUT_SC: 0..7 bits below Q15 (the DAC takes Q15 << 7)");
 /* the panel by name: buttons (fm1_in.buttons, fm1_input_edges, fm1_led_key: bit / id), the encoders
  * (fm1_enc_take); the 27 note keys are fm1_in.notes bit 0 (F3) .. 26 (G5), LED id 14 + key */
 #ifndef BOARD_SMK37
@@ -384,15 +385,34 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
             o[i] = 0;
         UAC_ONLY(uac_render_start());
         app_audio(o, HALF_FRAMES);
-        for (i = 0; i < HALF_WORDS; i++) {      /* (APP_OUT_SC: the app's bits below Q15, kept to the DAC) */
-            int32_t x = o[i], v = (((x >> 8) * master_q12) >> 4) + (((x & 255) * master_q12) >> 12);
-            o[i] = v > (32767 << APP_OUT_SC) ? 32767 << APP_OUT_SC : v < -(32767 << APP_OUT_SC) ? -(32767 << APP_OUT_SC) : v;
+        {                                       /* MASTER, ramped across the half from where the last one ended (a
+                                                 * step a half was heard as a rasp while the knob moves: -61 dB) */
+            static int32_t mg8 = 2048 << 8;     /* the gain now, Q12 with 8 bits more */
+            int32_t d = master_q12 - (mg8 >> 8), g;   /* (HALF_FRAMES is 256: d a frame, Q8) */
+            _Static_assert(HALF_FRAMES == 256u, "the MASTER ramp steps d a frame: HALF_FRAMES must be 256");
+            for (i = 0; i < HALF_WORDS; i++) {  /* (APP_OUT_SC: the app's bits below Q15, kept to the DAC) */
+                int32_t x = o[i], v;
+                if (!(i & 1u)) mg8 += d;
+                g = mg8 >> 8;
+                v = (((x >> 8) * g) >> 4) + (((x & 255) * g) >> 12);
+                o[i] = v > (32767 << APP_OUT_SC) ? 32767 << APP_OUT_SC : v < -(32767 << APP_OUT_SC) ? -(32767 << APP_OUT_SC) : v;
+            }
         }
         for (b = 0; b < HALF_FRAMES; b += 32u) {
 #if FELUCCA_UAC
             int32_t t[64];
-            for (i = 0; i < 64u; i++)
-                t[i] = o[2u * b + i] >> APP_OUT_SC;
+            for (i = 0; i < 64u; i++) {         /* to 16 bit for the computer: TPDF dither of +-1 LSB over APP_OUT_SC's
+                                                 * bits (truncated, a quiet tail turned to distortion); silence stays 0 */
+#if APP_OUT_SC
+                static uint32_t dr = 0x9E3779B9u;
+                int32_t x = o[2u * b + i], d;
+                dr = dr * 1664525u + 1013904223u;   /* (an LCG: two 16-bit draws a sample) */
+                d = (int32_t)((dr >> 16) & ((1u << APP_OUT_SC) - 1u)) + (int32_t)(dr & ((1u << APP_OUT_SC) - 1u));
+                t[i] = x ? (x + d - ((1 << APP_OUT_SC) - 1) + (1 << (APP_OUT_SC - 1))) >> APP_OUT_SC : 0;
+#else
+                t[i] = o[2u * b + i];
+#endif
+            }
             uac_tap(t, 32u);                    /* the computer records what the speaker plays (16 bit) */
 #endif
         }

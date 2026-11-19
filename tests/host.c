@@ -376,7 +376,14 @@ static void platform_poll(void)                 /* one call = one millisecond */
 #endif
         wav = realloc(wav, (wav_n + HALF_FRAMES) * 4u);
         for (i = 0; i < 2u * HALF_FRAMES; i++) {
-            int32_t v = blk[i] >> APP_OUT_SC;   /* (USB audio at the MASTER knob all the way up) */
+            int32_t v = blk[i];                 /* (USB audio at the MASTER knob all the way up: platform.c's dither) */
+#if APP_OUT_SC
+            static uint32_t dr = 0x9E3779B9u;
+            int32_t d;
+            dr = dr * 1664525u + 1013904223u;
+            d = (int32_t)((dr >> 16) & ((1u << APP_OUT_SC) - 1u)) + (int32_t)(dr & ((1u << APP_OUT_SC) - 1u));
+            v = v ? (v + d - ((1 << APP_OUT_SC) - 1) + (1 << (APP_OUT_SC - 1))) >> APP_OUT_SC : 0;
+#endif
             wav[2u * wav_n + i] = (int16_t)(v > 32767 ? 32767 : v < -32767 ? -32767 : v);
         }
         wav_n += HALF_FRAMES;

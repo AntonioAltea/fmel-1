@@ -36,7 +36,7 @@ Every control on the surface does one thing, always. A light means something is 
 | Pad 7 / 15, held | only the top row / only the bottom row heard |
 | Pad 8 | HOLD: a tap switches it; held, it is on (or off) only while held |
 | Pad 16 | HALF SPEED, the same way |
-| Fader 1 | MIX: up the top row, down the bottom one |
+| Fader 1 | MIX: up the bottom row, down the top one |
 | Fader 2 / 3 | how much LOFI / how much FX |
 | Fader 4 | VOLUME |
 | K1 / K2 / K3 / K4 | TONE / SELECT (the hand on the reel) / TEMPO / PITCH |
