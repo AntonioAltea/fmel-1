@@ -23,7 +23,8 @@
  *                  channels, those heard lit, where messages come marked
  *   ARP    ARP     on / off and its page: MODE, RATE, OCTAVES, GATE
  *   SEQ    SEQ     16 steps of up to 4 notes: LENGTH, GATE, STEP, SWING; PLAY start / stop, REC record
- *                  (step recording: SEL is a rest); REC held 1 s clears the pattern
+ *                  (step recording: SEL is a rest, with keys held a tie; playing: a key held on ties, SEL held
+ *                  erases); REC held 1 s clears the pattern
  *   PRESETS the sound: A FLUTE, B CHOIR, C CELLO, D VIBES, E PIANO (a track selector: it stops at A and E; HOME goes
  *          round)   ALGORITHM the tempo, anywhere
  *   ENV    HOLD    the notes stay after you let go; the next chord replaces them
@@ -1041,7 +1042,7 @@ static void app_init(void)
             set.p[P_BSND] = (int16_t)(b + 1);
         }
         for (k = 0; k < 64u; k++)
-            set.steps[k / 4u][k % 4u] = st[k] < 128u ? st[k] : 0u;
+            set.steps[k / 4u][k % 4u] = st[k] & 127u ? st[k] : 0u;   /* (bit 7: a tie, from 16 on) */
     }
     for (k = 0; k < MEL_NSETS * NPLAY; k++) {   /* every sound's PLAY: its own, or (new) as PLAY was; the piano's
                                                  * from its own (before 8 it had the tapes'; E in every version: not
@@ -1231,18 +1232,28 @@ static void buttons(void)
     if (rel & (1u << BTN_REC) && !rec_long) {
         seq_rec = !seq_rec;
         chord_open = 0;
+        memset(rec_st, 255, sizeof rec_st);     /* (a key held from before REC: not tied on) */
         if (page != PG_SEQ) go_group(G_SEQ);
         say(seq_rec ? (seq_play ? "REC" : "STEP REC") : "REC OFF");
         redraw |= 0xFu;
     }
     if (b & (1u << BTN_SEL)) {
-        if (seq_rec && !seq_play && page == PG_SEQ) {   /* step recording: a rest */
+        if (seq_rec && !seq_play && page == PG_SEQ) {   /* step recording: a rest; with keys held, a tie */
             uint32_t k;
-            for (k = 0; k < 4u; k++) set.steps[seq_cur][k] = 0;
-            seq_cur = (seq_cur + 1u) % (uint32_t)PV(P_SLEN);
-            chord_open = 0;
+            for (k = 0; k < 128u && !(in_get(k) & (S_KEY | S_MIDI)); k++)
+                ;
+            if (k < 128u)
+                rec_tie_step();
+            else {
+                for (k = 0; k < 4u; k++) set.steps[seq_cur][k] = 0;
+                seq_cur = (seq_cur + 1u) % (uint32_t)PV(P_SLEN);
+                chord_open = 0;
+            }
             changed(99);
             redraw |= 8u;
+        } else if (seq_rec && seq_play && page == PG_SEQ) {   /* REC while playing: held, the steps it passes erased */
+            step_erase(seq_step);
+            seq_release();
         } else if (page == PG_LAYER) {          /* on LAYER: the next SOUND, OFF A B C D E */
             set.p[P_BSND] = (int16_t)((PV(P_BSND) + 1) % ((int32_t)MEL_NSETS + 1));
             changed(0);

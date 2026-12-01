@@ -640,11 +640,14 @@ static void stage_seq(void)                     /* SEQ: the 16 steps, the one pl
         if (cursor)
             cv_rect(x, y + 36, 27, 2, seq_rec ? C_RED : C_INK);
         for (k = 0; k < 4u; k++) {
-            uint32_t nt = set.steps[i][k];
+            uint32_t nt = set.steps[i][k] & 127u;
             if (nt) {
                 int32_t ny = y + 30 - (int32_t)(((nt + 128u - 36u) % 128u) * 26u / 60u);
+                uint16_t c = on ? (cur ? C_BODY : C_OXIDE) : C_BODY2;
                 ny = ny < y + 2 ? y + 2 : ny > y + 30 ? y + 30 : ny;
-                rrect(x + 3 + (int32_t)k * 6, ny, 5, 5, 2, on ? (cur ? C_BODY : C_OXIDE) : C_BODY2);
+                rrect(x + 3 + (int32_t)k * 6, ny, 5, 5, 2, c);
+                if (set.steps[i][k] & TIE)      /* a tie: a line back to the step before */
+                    rrect(x - 2, ny + 2, 5 + (int32_t)k * 6, 1, 0, c);
             }
         }
         if (on && !(i % 4u))

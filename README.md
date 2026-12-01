@@ -32,6 +32,8 @@ A FLUTE, B CHOIR, C CELLO, D VIBES: Mellotron M400S tapes. E PIANO: the Salamand
 - USB audio: the quiet ends (tails, reverb) are dithered to 16 bit instead of cut, so they fade out cleanly.
 - SAX: out, to make room for the piano. Saved settings follow: a saved SAX comes back as FLUTE, a SAX layer as none.
 - SMK-37: pads 1-5 are the sounds, 9-13 their layers; 6 and 14 do nothing.
+- SEQ: notes held over several steps (ties). Step recording: hold the key(s) and press SEL, once a step to add (SEL alone is still a rest). Recording while playing: a key held into the next steps ties on into them. A tied note is struck once and holds over GATE; on the screen, a line back to the step before. (An older FMEL-1 reads a tie as a rest.)
+- SEQ: erase while it plays. With REC on, hold SEL: every step it passes is emptied. Stopped, as before: STEP to the step, SEL makes it a rest.
 
 ## New in 1.3
 

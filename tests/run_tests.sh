@@ -22,11 +22,12 @@ run "FM-1 app on the host: the default script plays, screens and sound" sh tests
 run "SMK-37 app on the host: the default script" env BOARD=smk37 sh tests/run_host.sh
 run "FM-1 MIDI: USB, the TRS jack, a clock, the channel" sh tests/run_host.sh tests/scripts/midi.txt
 run "FM-1 MIDI: SETUP > MIDI CHANNEL 2, a note on 1 left out" sh tests/run_host.sh tests/scripts/midi_channel.txt
+run "FM-1 SEQ: ties step recorded with SEL, SEL held erases while playing" sh tests/run_host.sh tests/scripts/seq_ties.txt
 run "SMK-37: velocity, a pad, an outer key, the pitch wheel" env BOARD=smk37 sh tests/run_host.sh tests/scripts/smk37.txt
 for b in 0 1; do
     $CC -DDINGHY_HOST -DBOARD_SMK37=$b -DAPP_VER='"dev"' -Ifirmware/hal -Ifirmware/src -Ifirmware/gen -Ibuild/gen \
         -o "$OUT/mel_test_$b" tests/mel_test.c -lm
-    run "MEL (BOARD_SMK37=$b): the tapes decode onto their checkpoints, older settings load, full tilt never wraps" \
+    run "MEL (BOARD_SMK37=$b): the tapes decode onto their checkpoints, older settings load, SEQ ties and erase, full tilt never wraps" \
         "$OUT/mel_test_$b"
 done
 

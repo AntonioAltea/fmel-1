@@ -5,6 +5,8 @@
  *     encoders' inverse (block ADPCM 4 and 6 bit, IMA);
  *   - the settings: what older versions saved loads as it was meant (13..15: six sounds, the SAX's place out);
  *   - the vibraphone: a key played again under the pedal strikes as loud as the first;
+ *   - the sequencer: a tie holds its note on (struck once), recorded step by step (keys held + SEL) and while playing
+ *     (a key held on), and SEL held while playing with REC erases the steps it passes;
  *   - the output: everything at full tilt (chords, DRIVE, ECHO, REVERB, the MASTER up) never wraps past full scale.
  * Built with the app itself (mel.c + tests/host.c), its main renamed. */
 #include <math.h>
@@ -162,11 +164,78 @@ static void vibes_check(void)                   /* the vibraphone under the peda
     printf("vibes: the 5th strike under the pedal at %d%% of the first\n", (int)(last * 100 / first));
 }
 
+static void seq_run_to(uint32_t step, uint32_t tick, uint32_t *strikes, uint32_t note)   /* the clock, a ms a go */
+{
+    uint32_t guard = 0;
+    while ((seq_step != step || seq_tick != tick) && guard++ < 60000u) {
+        uint32_t was = src[note] & S_SEQ;
+        fm1_ms++;
+        clock_run();
+        if (strikes && !was && src[note] & S_SEQ) (*strikes)++;
+    }
+}
+static void seq_check(void)
+{
+    uint32_t k, strikes = 0;
+    app_init();
+    for (k = 0; k < NP; k++)
+        set.p[k] = PINFO[k][2];
+    set.p[P_SLEN] = 8;
+    set.p[P_SGATE] = 50;
+    memset(set.steps, 0, sizeof set.steps);
+    page = PG_SEQ;
+    /* step recording: C4 played, SEL twice while it is held, let go; then E4 alone */
+    seq_rec = 1; seq_cur = 0; chord_open = 0;
+    in_set(60, S_KEY, 0); rec_note(60);
+    rec_tie_step(); rec_tie_step();
+    in_set(60, 0, S_KEY); rec_all_up();
+    in_set(64, S_KEY, 0); rec_note(64); in_set(64, 0, S_KEY); rec_all_up();
+    CHECK(set.steps[0][0] == 60 && set.steps[1][0] == (60 | TIE) && set.steps[2][0] == (60 | TIE) && set.steps[3][0] == 64
+          && seq_cur == 4, "seq: step recording with ties: %d %d %d %d, cursor %u", set.steps[0][0], set.steps[1][0],
+          set.steps[2][0], set.steps[3][0], seq_cur);
+    /* played: C4 struck once over steps 0..2, held past their GATE, let go at step 2's (50%: its tick 12) */
+    seq_rec = 0;
+    clk_last = fm1_ms;
+    seq_start(1);
+    strikes = src[60] & S_SEQ ? 1u : 0u;
+    seq_run_to(2, 8, &strikes, 60);
+    CHECK(strikes == 1 && (src[60] & S_SEQ), "seq: a tied C4 struck %u times over 3 steps, %s in step 2", strikes,
+          src[60] & S_SEQ ? "sounding" : "gone");
+    seq_run_to(2, 16, &strikes, 60);
+    CHECK(!(src[60] & S_SEQ), "seq: C4 still on past step 2's GATE");
+    seq_run_to(3, 1, &strikes, 60);
+    CHECK(strikes == 1 && (src[64] & S_SEQ), "seq: at step 3, C4 struck again or E4 not struck");
+    /* REC while playing: G4 pressed in step 5, held into the middle of step 7: steps 6, 7 tied */
+    seq_rec = 1;
+    memset(rec_st, 255, sizeof rec_st);
+    seq_run_to(5, 2, 0, 0);
+    in_set(67, S_KEY, 0); rec_note(67);
+    seq_run_to(7, 14, 0, 0);
+    in_set(67, 0, S_KEY);
+    seq_run_to(0, 14, 0, 0);
+    CHECK(set.steps[5][0] == 67 && set.steps[6][0] == (67 | TIE) && set.steps[7][0] == (67 | TIE) && !set.steps[0][1],
+          "seq: a key held while recording: %d %d %d", set.steps[5][0], set.steps[6][0], set.steps[7][0]);
+    /* SEL held from step 1 into step 3: steps 1 .. 3 erased, 0 and 4 left */
+    seq_run_to(1, 4, 0, 0);
+    fm1_in.buttons |= 1u << BTN_SEL;
+    step_erase(seq_step); seq_release();       /* (the press: buttons()'s) */
+    seq_run_to(3, 6, 0, 0);
+    fm1_in.buttons &= ~(1u << BTN_SEL);
+    seq_run_to(5, 0, 0, 0);
+    CHECK(set.steps[0][0] == 60 && !set.steps[1][0] && !set.steps[2][0] && !set.steps[3][0] && set.steps[5][0] == 67,
+          "seq: SEL held erased %d %d %d %d %d", set.steps[0][0], set.steps[1][0], set.steps[2][0], set.steps[3][0],
+          set.steps[5][0]);
+    seq_start(0);
+    seq_rec = 0;
+    printf("seq: ties held on (step recorded and played in), SEL held erases\n");
+}
+
 int main(void)
 {
     tapes_check();
     settings_check();
     vibes_check();
+    seq_check();
     output_check();
     printf(fails ? "MEL TESTS FAILED (%d)\n" : "mel tests passed\n", fails);
     return fails != 0;

@@ -6,8 +6,13 @@
  *   MODE UP DOWN UP+DN RANDOM PLAYED, RATE 1/4 .. 1/32, OCT 1..3 octaves, GATE 10..100 %.
  * SEQ: 16 steps of 1/16, up to 4 notes each (a chord: it is a Mellotron), LENGTH 1..16, GATE, SWING (the off-beat
  *   sixteenths late: 0 straight .. 100 a triplet feel).
- *   PLAY starts / stops. REC, stopped: step recording (play a note or a chord, let go: the next step; SEL: a rest).
- *   REC while playing: what you play goes into the step it falls on. REC held 1 s: the pattern is cleared.
+ *   PLAY starts / stops. REC, stopped: step recording (play a note or a chord, let go: the next step; SEL: a rest;
+ *   SEL with keys held: those notes held on through one more step, a tie, as the KeyStep's TIE/REST).
+ *   REC while playing: what you play goes into the step it falls on; a key held past the middle of the next step ties
+ *   its note on into it (as Hortator); SEL held erases every step it passes (as sloop-dub's EDIT). REC held 1 s: the
+ *   pattern is cleared.
+ * A tie: TIE on a step's note, the same note of the step before held on, not struck again (none there: struck). Saved
+ * so in settings 16 (an older Dinghy reads it as a rest).
  * A step plays at full velocity (on the SMK-37): what is played now does not change it. */
 
 #define S_IN (S_KEY | S_MIDI | S_LATCH | S_PED)
@@ -18,8 +23,10 @@ static uint8_t ain[128];                        /* ARP's input: what holds each 
 static uint32_t aord[128], aord_n;              /* when each came in (PLAYED) */
 static uint8_t arp_list[48];
 static uint32_t arp_n, arp_i, arp_pos_shown, arp_tick, arp_gate_left, arp_cur = 255;
+#define TIE 128u                                /* (a step's note: bit 7) */
 static uint32_t seq_step, seq_tick, seq_cur, seq_gate_left;
-static uint8_t seq_sounding[4];
+static uint8_t seq_sounding[4], seq_held;       /* seq_held: the ones the next step ties on (past GATE: they hold) */
+static uint8_t rec_st[128];                     /* REC while playing: the step each held note last went into (255: none) */
 static uint32_t clk_acc, clk_last;
 static uint8_t chord_open;                      /* step recording: a chord is being played into seq_cur */
 
@@ -128,21 +135,60 @@ static void seq_release(void)
             src_set(seq_sounding[k], 0, S_SEQ);
             seq_sounding[k] = 0;
         }
+    seq_held = 0;
+}
+static void seq_gate_end(void)                  /* GATE's end: all but what the next step ties on */
+{
+    uint32_t k;
+    for (k = 0; k < 4u; k++)
+        if (seq_sounding[k] && !(seq_held >> k & 1u)) {
+            src_set(seq_sounding[k], 0, S_SEQ);
+            seq_sounding[k] = 0;
+        }
+}
+static int step_ties(uint32_t st, uint32_t note)   /* does step st tie note on from the step before? */
+{
+    uint32_t k;
+    for (k = 0; k < 4u; k++)
+        if (set.steps[st][k] == (note | TIE)) return 1;
+    return 0;
 }
 static void seq_trigger(void)
 {
-    uint32_t k;
-    seq_release();
-    for (k = 0; k < 4u; k++) {
+    uint32_t k, j, kept = 0, cont = 0, nx = (seq_step + 1u) % (uint32_t)PV(P_SLEN);
+    uint8_t now[4];
+    for (k = 0; k < 4u; k++) {                  /* a tie: the note sounding goes on */
         uint32_t nt = set.steps[seq_step][k];
-        if (nt) {
-            seq_sounding[k] = (uint8_t)nt;
-            src_set(nt, S_SEQ, 0);
-        }
+        now[k] = (uint8_t)(nt & 127u);
+        if (now[k] && nt & TIE)
+            for (j = 0; j < 4u; j++)
+                if (seq_sounding[j] == now[k] && !(kept >> j & 1u)) { kept |= 1u << j; cont |= 1u << k; break; }
+    }
+    for (j = 0; j < 4u; j++)
+        if (seq_sounding[j] && !(kept >> j & 1u)) src_set(seq_sounding[j], 0, S_SEQ);
+    seq_held = 0;
+    for (k = 0; k < 4u; k++) {
+        seq_sounding[k] = now[k];
+        if (!now[k]) continue;
+        if (!(cont >> k & 1u)) src_set(now[k], S_SEQ, 0);
+        if (step_ties(nx, now[k])) seq_held |= (uint8_t)(1u << k);
     }
     seq_gate_left = 24u * (uint32_t)PV(P_SGATE) / 100u;
     if (!seq_gate_left) seq_gate_left = 1;
     if (page == PG_SEQ) redraw |= 2u;
+}
+static int seq_erasing(void)                    /* REC while playing, SEL held on SEQ's page: the steps passed erased */
+{
+    return seq_rec && seq_play && page == PG_SEQ && fm1_in.buttons & (1u << BTN_SEL);
+}
+static void step_erase(uint32_t st)
+{
+    uint32_t k, had = 0;
+    for (k = 0; k < 4u; k++) {
+        had |= set.steps[st][k];
+        set.steps[st][k] = 0;
+    }
+    if (had) { changed(99); redraw |= 2u; }
 }
 static void seq_start(int on)
 {
@@ -158,11 +204,11 @@ static void seq_start(int on)
     }
     redraw |= 3u;
 }
-static int step_add(uint32_t st, uint32_t note)
+static int step_add(uint32_t st, uint32_t note)   /* note | TIE: tied on; a note already there takes it (struck: untied) */
 {
     uint32_t k;
     for (k = 0; k < 4u; k++)
-        if (set.steps[st][k] == note) return 1;
+        if ((set.steps[st][k] & 127u) == (note & 127u)) { set.steps[st][k] = (uint8_t)note; return 1; }
     for (k = 0; k < 4u; k++)
         if (!set.steps[st][k]) { set.steps[st][k] = (uint8_t)note; return 1; }
     return 0;
@@ -172,7 +218,9 @@ static void rec_note(uint32_t note)            /* a note played while REC is on 
     if (!seq_rec || note > 127u) return;
     if (seq_play) {                             /* into the step it falls on */
         uint32_t st = seq_tick < 12u ? seq_step : (seq_step + 1u) % (uint32_t)PV(P_SLEN);
+        if (seq_erasing()) return;
         step_add(st, note);
+        rec_st[note] = (uint8_t)st;
     } else {                                    /* step recording: the first note of a chord clears the step */
         if (!chord_open) {
             uint32_t k;
@@ -183,6 +231,29 @@ static void rec_note(uint32_t note)            /* a note played while REC is on 
     }
     changed(99);
     redraw |= 2u;
+}
+static void rec_ties(void)                     /* REC while playing, mid-step: a key held on from an earlier step ties */
+{
+    uint32_t n;
+    for (n = 0; n < 128u; n++)
+        if (!(in_get(n) & (S_KEY | S_MIDI)))
+            rec_st[n] = 255;                    /* (let go: none) */
+        else if (rec_st[n] < 16u && rec_st[n] != seq_step) {
+            if (step_add(seq_step, n | TIE)) { changed(99); redraw |= 2u; }
+            rec_st[n] = (uint8_t)seq_step;
+        }
+}
+static void rec_tie_step(void)                 /* step recording, SEL with keys held: those notes tied on, the next step */
+{
+    uint32_t n, k = 0;
+    if (chord_open) {                           /* (the chord just played: its step done) */
+        chord_open = 0;
+        seq_cur = (seq_cur + 1u) % (uint32_t)PV(P_SLEN);
+    }
+    for (n = 0; n < 4u; n++) set.steps[seq_cur][n] = 0;
+    for (n = 0; n < 128u && k < 4u; n++)
+        if (in_get(n) & (S_KEY | S_MIDI)) set.steps[seq_cur][k++] = (uint8_t)(n | TIE);
+    seq_cur = (seq_cur + 1u) % (uint32_t)PV(P_SLEN);
 }
 static void rec_all_up(void)                   /* every key let go: step recording goes on to the next step */
 {
@@ -233,12 +304,14 @@ static void clock_run(void)
         }
         if (seq_play) {
             uint32_t sw = (uint32_t)PV(P_SWING) * 8u / 100u, len = seq_step & 1u ? 24u - sw : 24u + sw;
-            if (seq_gate_left && !--seq_gate_left) seq_release();
+            if (seq_gate_left && !--seq_gate_left) seq_gate_end();
             if (++seq_tick >= len) {
                 seq_tick = 0;
                 seq_step = (seq_step + 1u) % (uint32_t)PV(P_SLEN);
+                if (seq_erasing()) step_erase(seq_step);
                 seq_trigger();
-            }
+            } else if (seq_tick == 12u && seq_rec && !seq_erasing())
+                rec_ties();
         }
     }
 }
