@@ -286,15 +286,27 @@ static uint32_t spr_t(void)                     /* the drawings' clock, ms: it r
     acc += dt * (uint32_t)(256 + motor16 * 128 / 19200);
     return acc >> 8;
 }
-static void lamp(int32_t *x, int32_t lim, const char *s, uint16_t c, int on)   /* (only the lamps that are on, and
-                                                 * that fit right of lim: the section's name and page stay whole) */
+static const uint16_t LAMP_ICON[7][10] = {    /* the lamps' icons, 10 x 10 (bit 9: the left column): REC a dot, SEQ
+                                                 * play, ARP its bars, HOLD a padlock, HALF ½, FX a wave,
+                                                 * LOFI a cassette */
+    {0x000, 0x078, 0x0FC, 0x1FE, 0x1FE, 0x1FE, 0x1FE, 0x0FC, 0x078, 0x000},   /* REC */
+    {0x000, 0x040, 0x060, 0x070, 0x078, 0x07C, 0x078, 0x070, 0x060, 0x040},   /* SEQ */
+    {0x000, 0x000, 0x006, 0x006, 0x036, 0x036, 0x1B6, 0x1B6, 0x1B6, 0x000},   /* ARP */
+    {0x078, 0x0CC, 0x084, 0x084, 0x1FE, 0x1CE, 0x1CE, 0x1EE, 0x1FE, 0x000},   /* HOLD */
+    {0x104, 0x304, 0x108, 0x108, 0x390, 0x016, 0x029, 0x022, 0x044, 0x04F},   /* HALF */
+    {0x000, 0x0C0, 0x1E0, 0x331, 0x219, 0x20D, 0x007, 0x002, 0x000, 0x000},   /* FX */
+    {0x000, 0x3FF, 0x201, 0x2CD, 0x2CD, 0x201, 0x279, 0x3FF, 0x000, 0x000},   /* LOFI */
+};
+static void lamp(int32_t *x, uint32_t i, uint16_t c)   /* a lamp lit: its icon on its colour, leftwards from *x */
 {
-    int32_t w = tw(&F16, s) + 6;
-    if (!on || *x - w < lim) return;
-    *x -= w;
-    rrect(*x, 4, w, 16, 4, c);
-    tx(*x + 3, 4, &F16, s, RGB(255, 252, 244));
-    *x -= 3;
+    uint32_t r, k;
+    *x -= 14;
+    rrect(*x, 4, 14, 16, 4, c);
+    for (r = 0; r < 10u; r++)
+        for (k = 0; k < 10u; k++)
+            if (LAMP_ICON[i][r] >> (9u - k) & 1u)
+                cv_rect(*x + 2 + (int32_t)k, 7 + (int32_t)r, 1, 1, RGB(255, 252, 244));
+    *x -= 2;
 }
 static int32_t battery(void)                    /* at the right end (bat_lvl): its left edge */
 {
@@ -343,35 +355,29 @@ static void draw_header(int sounding)
         else
             tx(26, 4, &F16, msg, C_RED);
     } else {
-        static const char *const LN[7] = {"REC", "SEQ", "ARP", "HOLD", "HALF", "FX", "LOFI"};
-        int on[7], need = 0;
+        int on[7];
+        int32_t need = 0, wn = 0, wd = (int32_t)G_COUNT[g] * 7;
         on[0] = seq_rec; on[1] = seq_play; on[2] = arp_on; on[3] = hold; on[4] = set.half; on[5] = !by_fx; on[6] = !by_lofi;
         for (k = 0; k < 7u; k++)
-            if (on[k]) need += tw(&F16, LN[k]) + 9;
+            if (on[k]) need += 16;
         xe = tx(26, 2, &F20, G_NAME[g], C_INK);
-        if (G_COUNT[g] > 1u) {                  /* the page, and where it is among the section's; room for its
-                                                 * longest page's name, so the lamps stay as they are page to page;
-                                                 * the lamps lit not fitting beside it: the dots alone */
-            int32_t wn = 0;
+        if (G_COUNT[g] > 1u) {                  /* the page, and where it is among the section's: room for its
+                                                 * longest page's name, so it stays put page to page; the lamps lit
+                                                 * come first: not room for them, the dots alone, then not even */
             for (k = 0; k < G_COUNT[g]; k++)
                 if (tw(&F16, PG_NAME[G_FIRST[g] + k]) > wn) wn = tw(&F16, PG_NAME[G_FIRST[g] + k]);
-            if (xe + 8 + wn + 5 + (int32_t)G_COUNT[g] * 7 + 4 + need <= x) {
+            if (xe + 8 + wn + 5 + wd + 4 + need <= x) {
                 tx(xe + 8, 5, &F16, PG_NAME[page], C_INK2);
                 xe += 8 + wn + 5;
             } else
                 xe += 8;
-            for (k = 0; k < G_COUNT[g]; k++)
-                disc(xe + (int32_t)k * 7, 12, 2, G_FIRST[g] + k == page ? C_LAMP : C_BODY2);
-            xe += (int32_t)G_COUNT[g] * 7;
+            if (xe + wd + 4 + need <= x)
+                for (k = 0; k < G_COUNT[g]; k++)
+                    disc(xe + (int32_t)k * 7, 12, 2, G_FIRST[g] + k == page ? C_LAMP : C_BODY2);
         }
-        xe += 4;
-        lamp(&x, xe, "REC", C_RED, seq_rec);
-        lamp(&x, xe, "SEQ", C_GREEN, seq_play);
-        lamp(&x, xe, "ARP", C_LAMP, arp_on);
-        lamp(&x, xe, "HOLD", C_LAMP, hold);
-        lamp(&x, xe, "HALF", C_LAMP, set.half);
-        lamp(&x, xe, "FX", C_INK, !by_fx);          /* (the sections that are in) */
-        lamp(&x, xe, "LOFI", C_INK, !by_lofi);
+        for (k = 0; k < 7u; k++)                /* (right to left: REC by the battery, LOFI leftmost) */
+            if (on[k])
+                lamp(&x, k, k == 0u ? C_RED : k == 1u ? C_GREEN : k >= 5u ? C_INK : C_LAMP);
     }
     cv_rect(0, 23, 240, 1, C_BODY2);
     cv_blit(0, 0);
