@@ -16,10 +16,11 @@ It runs on the M-Vave FM-1 and the SMK-37 (Pro, Elite, MKE-P37). SMK-37 controls
 
 ## Sounds
 
-A FLUTE, B CHOIR, C CELLO, D VIBES: Mellotron M400S tapes. E PIANO: the Salamander Grand (a Yamaha C5), as Erik37 plays it.
+A FLUTE, B CHOIR, C CELLO, D VIBES, F VIOLINS: Mellotron M400S tapes. E PIANO: the Salamander Grand (a Yamaha C5), as Erik37 plays it.
 
 ## Next (in develop, not released yet)
 
+- F VIOLINS: the M400's three violins (Taijiguy's MkII Violins tape), 7 tapes of 1.65 s in 6-bit ADPCM (a blind duel against every other way of spending their 100 KB, the 4-bit choir's way too). On the FM-1 they live outside the app, in the flash Felucca and the other firmwares of the family keep their projects and samples in (0x97000): installing FMEL-1 on an FM-1 erases what another firmware saved there. On the SMK-37 they are inside the app, as the other sounds. Saved settings load; the violins start from their own PLAY.
 - VIBES: struck anew at every press, like the piano. Played again under the sustain pedal or a long RELEASE, its notes came back quieter and quieter, without their attack (the tape went on where it had died away to).
 - SETUP > MIDI (GLO a fourth time): CHANNEL, OMNI or 1-16. MIDI in listens only to that channel; the keys go out on it (OMNI: channel 1). The page lights the channels it hears and marks the ones messages arrive on. OMNI, as before, until you change it.
 - PIANO: six keys of the Salamander Grand, rendered by genkigenki's Erik37 engine, in 6-bit ADPCM: no hiss under the notes. It is E now.
@@ -31,7 +32,7 @@ A FLUTE, B CHOIR, C CELLO, D VIBES: Mellotron M400S tapes. E PIANO: the Salamand
 - More than 12 notes at once: the voice taken for the new note fades out in 3 ms instead of stopping dead (a click).
 - USB audio: the quiet ends (tails, reverb) are dithered to 16 bit instead of cut, so they fade out cleanly.
 - SAX: out, to make room for the piano. Saved settings follow: a saved SAX comes back as FLUTE, a SAX layer as none.
-- SMK-37: pads 1-5 are the sounds, 9-13 their layers; 6 and 14 do nothing.
+- SMK-37: pads 1-6 are the sounds, 9-14 their layers (6 and 14: the violins).
 - SEQ: notes held over several steps (ties). Step recording: hold the key(s) and press SEL, once a step to add (SEL alone is still a rest). Recording while playing: a key held into the next steps ties on into them. A tied note is struck once and holds over GATE; on the screen, a line back to the step before. (An older FMEL-1 reads a tie as a rest.)
 - EQ moved to SETUP: GLO's second page (SETUP, EQ, SOUNDS, MIDI). EDIT is free for now (EDIT held no longer sets the EQ FLAT).
 - Knobs in a steadier order. REVERB: SIZE, TYPE, TONE, MIX (KNOB 3 is TONE and KNOB 4 is MIX on every FX page). SEQ: STEP, LENGTH, SWING, GATE (GATE last, as on ARP). LOFI: TAPE is the motor (WOW, FLUTTER, DRIFT, DROPOUT), WEAR the sound (DRIVE, AGE, HISS, CRUSH).
@@ -85,6 +86,12 @@ Alexander Holm, CC BY 3.0) as genkigenki's [Erik37](https://github.com/genkigenk
 its engine plays it: six keys, C3 to E5, struck at velocity 80. FMEL-1 plays them clean: an octave up from the keys,
 0.75 s of each at 22050 Hz in 6-bit block ADPCM (in 4 bits it hissed under the notes), each key's own decay going on as
 it rings; about 77 KB.
+
+The sixth, F VIOLINS, is his MkII Violins tape: 7 keys, 1.65 s of each in 6-bit block ADPCM, about 97 KB. The FM-1's app
+has no room left for them, so there they are outside it, at flash 0x97000 (`MEL_XDATA`, section `.xzone`): the update
+loader writes them with the app, and MEL plays them only if they are there as it was built (their head and CRC32),
+else F is silent. That zone is where Felucca and the other firmwares of the family keep their projects and samples: an
+FM-1 that gets FMEL-1 loses them. On the SMK-37 they are inside the app.
 
 To pack the tapes again (another selection, other lengths), fetch his originals (from his old site, via the Wayback
 Machine) and run the packer:

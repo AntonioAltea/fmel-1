@@ -20,6 +20,10 @@ static int fails;
 static void tapes_check(void)
 {
     uint32_t zi, n = 0;
+#if MEL_XLEN
+    mel_x_check();                              /* (the violins: MEL_XDATA, its head and CRC) */
+    CHECK(mel_x_ok, "the tapes in the free flash (MEL_XDATA) failed their check");
+#endif
     for (zi = 0; zi < MEL_NZONES; zi++) {
         const mel_zone_t *z = &MEL_ZONE[zi];
         head_t h;
@@ -28,6 +32,7 @@ static void tapes_check(void)
             continue;                           /* (SLOOP's engine, 8-bit PCM: none in the tapes now) */
         memset(&h, 0, sizeof h);
         h.z = z;
+        h.d = zone_data(z);
         h.pos = 0;
         h.pred = (int16_t)(ck0 & 0xFFFFu);
         h.idx = z->kind == 3u ? (int32_t)(ck0 >> 16) : (int16_t)(ck0 >> 16);
@@ -89,10 +94,14 @@ static void settings_check(void)
     settings_case(13, sizeof(mel_set15_t), 5, 5, 0, 5, NSETS15);
     /* 11, 12: five sounds, E PIANO (the same size as 16: told apart by the version) */
     settings_case(12, sizeof(mel_set12_t), 4, 2, 4, 2, 0);
-    /* 16: as saved */
-    settings_case(16, sizeof(mel_set_t), 3, 5, 3, 5, 0);
+    /* 16: five sounds, before the VIOLINS (as 12): they load, the VIOLINS' PLAY its own */
+    settings_case(16, sizeof(mel_set12_t), 3, 5, 3, 5, 0);
+    CHECK(set.play[5][0] == MEL_SET_PLAY[5][0] && set.play[5][3] == MEL_SET_PLAY[5][3],
+          "settings 16: the VIOLINS' PLAY %d %d, not its own", set.play[5][0], set.play[5][3]);
+    /* 17: as saved (F VIOLINS, a VIOLINS layer) */
+    settings_case(17, sizeof(mel_set_t), 5, 6, 5, 6, 0);
     CHECK(set.ver == SET_VER, "settings: version %u", set.ver);
-    printf("settings: 15, 14, 13, 12, 16 load as meant\n");
+    printf("settings: 15, 14, 13, 12, 16, 17 load as meant\n");
 }
 
 static void output_check(void)
@@ -122,6 +131,9 @@ static void output_check(void)
         for (k = 0; k < 8u; k++) note_off(48u + 5u * k);
     }
     CHECK(!clip, "output: %u samples past full scale", clip);
+#if MEL_XLEN
+    CHECK(mel_x_ok, "the tapes in the free flash (MEL_XDATA) failed their check");
+#endif
     CHECK(hi > full / 8, "output: too quiet to mean anything (peak %d)", (int)hi);
     printf("output: %u blocks at full tilt, peak %.1f dBFS, none past full scale\n", nblk,
            20.0 * log10((double)hi / (double)full));

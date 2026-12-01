@@ -32,30 +32,38 @@ as the vibraphone's (DECAYS), struck anew at every press as the vibraphone is (S
 """
 import argparse
 import re
+import struct
 import wave
+import zlib
 from pathlib import Path
 
 import numpy as np
 
 NAMES = {"MkII_Violins": "VIOLINS", "MkII_Flute": "FLUTE", "8_Choir": "CHOIR", "Cello": "CELLO", "Vibes": "VIBES",
          "Woodwind_2": "WOODWIND", "Piano": "PIANO", "Tenor_Sax": "SAX"}
-SETS = ["MkII_Flute", "8_Choir", "Cello", "Vibes", "Piano"]  # A B C (the M400's three tracks), D, E (the sax, out
-                                                   # since 2026-11-18 to make room for the piano: --sets ...,Tenor_Sax)
+SETS = ["MkII_Flute", "8_Choir", "Cello", "Vibes", "Piano", "MkII_Violins"]   # A B C (the M400's three tracks), D, E
+                                                   # (the sax, out since 2026-11-18 to make room for the piano: --sets
+                                                   # ...,Tenor_Sax), F (the three violins: in the free flash, XZONE)
 DECAYS = {"Vibes": 0.6, "Piano": 0}                           # sets that die away by themselves, and their share of the flash:
                                                    # their decay is taken out of the samples (a flat loop) and
                                                    # measured; the firmware puts it back as the tape runs
-STEP = {"Cello": 4, "Vibes": 8, "Tenor_Sax": 4}   # sets with their own semitones between roots (else --step):
+STEP = {"Cello": 4, "Vibes": 8, "Tenor_Sax": 4, "MkII_Violins": 5}   # sets with their own semitones between roots (else --step):
                                                    # the voices keep theirs, the plainer sounds bear more pitching
 FIXED_LEN = {"Piano": 0.75, "MkII_Flute": 1.72}     # sets outside the budget, this long (s) a root
+XZONE = {"MkII_Violins": 1.65}                     # sets outside the app, in the FM-1's free flash (0x97000, MEL_XDATA:
+                                                   # the update loader writes it), this long (s) a root, outside the
+                                                   # budget (the others' tapes stay as they were); their roots by STEP
 IMA = {"MkII_Flute"}                               # sets as release 1.0 made them (kind 3; the top of this file says why)
 PCM8 = {"Tenor_Sax"}                               # sets stored as 8-bit PCM (kind 2, packed: pack8), near full scale,
                                                    # their level in the zone's gain: where block ADPCM's grain is heard
                                                    # (blind tests, 2026-10-30: the sax; the choir, the cello, the
                                                    # vibraphone and the piano as clean in blocks)
 DARKEN = {"Piano"}                                 # sets that darken as they ring (their zones' brightness floor: lpred)
-BITS6 = {"Piano", "Vibes"}                         # sets in 6-bit block ADPCM (kind 4: 32 samples in 25 bytes; the piano:
+BITS6 = {"Piano", "Vibes", "MkII_Violins"}                         # sets in 6-bit block ADPCM (kind 4: 32 samples in 25 bytes; the piano:
                                                    # in 4 bits it hissed under its notes, blind test 2026-11-18; the
-                                                   # vibraphone: over its 4-bit self, longer, more or brighter tapes, 2026-11-19)
+                                                   # vibraphone: over its 4-bit self, longer, more or brighter tapes, 2026-11-19;
+                                                   # the violins: 7 tapes of 1.65 s over 4 bits and every other way of
+                                                   # spending their 100 KB, blind duel 2026-12-01)
 SHIFT = {"Piano": 0}                               # sets at RATE >> SHIFT (the firmware steps them so); the rest at
 SHIFT_ELSE = 1                                     # RATE >> 1: the tapes at 11025 Hz, the piano at 22050
 UPCUT = set()                                      # (none now) sets whose notes well above their tape's root play through its band's
@@ -75,6 +83,7 @@ OCTAVE = {"Piano": 1}                              # sets that sound octaves up 
                                                    # and ranges moved down: a key plays the sample of the key above)
 TARGET_RMS = 0.13                                # every set's sustain, full scale 1
 NOTE = {"C": 0, "C#": 1, "D": 2, "D#": 3, "E": 4, "F": 5, "F#": 6, "G": 7, "G#": 8, "A": 9, "A#": 10, "B": 11}
+XOFF = 0x80000000                                # a zone's off with it: in MEL_XDATA (after its 16-byte head)
 CK = 256                                         # samples between decoder states
 SRC_RATE = 44100
 
@@ -353,16 +362,17 @@ def build(src, budget, step, rate, which):
         if d in FIXED_LEN and d not in IMA:
             roots = sorted(files)
         plan.append((name, files, roots))
-    shares = [0.0 if d in FIXED_LEN else DECAYS.get(d, 1.0) for d, _ in sets]
+    shares = [0.0 if d in FIXED_LEN or d in XZONE else DECAYS.get(d, 1.0) for d, _ in sets]
     bps = [1.0 if d in PCM8 else BLKB / BLK * (1 + 8 / CK) for d, _ in sets]   # bytes a sample (+ the checkpoints)
     per0 = budget / sum(len(r) * w * b for (_, _, r), w, b in zip(plan, shares, bps))   # every tape as long
-    out = {"sets": [], "zones": [], "data": bytearray(), "ck": []}
+    out = {"sets": [], "zones": [], "data": bytearray(), "xdata": bytearray(), "ck": []}
     for (d, _), (name, files, roots), share in zip(sets, plan, shares):
         z0 = len(out["zones"])
         segs, decs = [], []
         sh = SHIFT.get(d, SHIFT_ELSE)
         zr = SRC_RATE / (SRC_RATE // rate << sh)    # this set's rate, Hz
-        per = int(FIXED_LEN[d] * zr) // CK * CK if d in FIXED_LEN else int(per0 * share) // CK * CK
+        fixed = FIXED_LEN.get(d, XZONE.get(d))
+        per = int(fixed * zr) // CK * CK if fixed else int(per0 * share) // CK * CK
         for r in roots:
             x = resample(read_wav(files[r]), rate, sh)
             o = max(0, onset(x) - int(0.004 * zr))
@@ -409,10 +419,11 @@ def build(src, budget, step, rate, which):
             if d in DARKEN:                       # (lpred, no use to these formats: its brightness floor, the
                 fc = min(5000.0, max(500.0, 3 * 440 * 2 ** ((r - 69) / 12)))   # one-pole the note darkens to, Q15,
                 lp, li = round(32767 * (1 - np.exp(-2 * np.pi * fc / SRC_RATE))), 0   # ~3 x its fundamental)
-            out["zones"].append(dict(off=len(out["data"]), n=len(pcm), ls=ls, ck=len(out["ck"]), root=r - up, lo=lo, hi=hi,
+            dst = out["xdata"] if d in XZONE else out["data"]
+            out["zones"].append(dict(off=len(dst) | (XOFF if d in XZONE else 0), n=len(pcm), ls=ls, ck=len(out["ck"]), root=r - up, lo=lo, hi=hi,
                                      sh=sh, kind=2 if d in PCM8 else 3 if d in IMA else 4 if d in BITS6 else 0, gain=round(32 / sc8 * 10 ** (LEVEL_DB.get(d, 0) / 20)), lpred=lp, lidx=li, dk=dk,
                                      d1k=round(32767 * 10 ** (-dbs * 1024 / zr / 20)), pk=pk))
-            out["data"] += data
+            dst += data
             out["ck"] += cks
         out["sets"].append((name, z0, len(roots), d in STRUCK))
         out.setdefault("play", []).append(PLAY.get(d, PLAY_ELSE))
@@ -529,6 +540,21 @@ def write(out, path, rate, per):
     for i in range(0, len(data), 24):
         L.append("    " + ",".join(str(b) for b in data[i:i + 24]) + ",")
     L.append("};")
+    x = out["xdata"]
+    crc = zlib.crc32(x)
+    L += [f"#define MEL_XLEN {len(x)}u                /* the tapes in the free flash (XZONE), and their CRC32 */",
+          f"#define MEL_XCRC 0x{crc:08x}u",
+          "#define MEL_XOFF 0x80000000u              /* a zone's off with it: in MEL_XDATA, after its 16-byte head */"]
+    if x:                                        # its head: "MELX", the length, the CRC32, "TAPE" (the firmware checks
+        head = b"MELX" + struct.pack("<II", len(x), crc) + b"TAPE"   # it, and the CRC, before it plays from it)
+        L += ["#ifndef MEL_XZONE_ATTR                 /* (the FM-1: __attribute__((section(\".xzone\"))), build.py) */",
+              "#define MEL_XZONE_ATTR",
+              "#endif",
+              "static const uint8_t MEL_XDATA[] MEL_XZONE_ATTR = {"]
+        hx = head + x
+        for i in range(0, len(hx), 24):
+            L.append("    " + ",".join(str(b) for b in hx[i:i + 24]) + ",")
+        L.append("};")
     Path(path).write_text("\n".join(L) + "\n")
 
 
@@ -545,7 +571,8 @@ def main():
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     write(out, a.out, a.rate, per)
     print(f"tapes: {', '.join(n for n, *_ in out['sets'])}: {len(out['zones'])} zones of {per / (a.rate >> SHIFT_ELSE):.2f} s, "
-          f"{len(out['data']) + 4 * len(out['ck'])} B -> {a.out}")
+          f"{len(out['data']) + 4 * len(out['ck'])} B" + (f" + {len(out['xdata'])} B in the free flash" if out["xdata"] else "")
+          + f" -> {a.out}")
 
 
 if __name__ == "__main__":

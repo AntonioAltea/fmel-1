@@ -11,7 +11,9 @@
  *      package for another key is refused before anything is erased;
  *   3. writes ONLY the app area [0x4000, 0x93000), sector by sector, skipping
  *      sectors that are already equal, and verifies each one; the flash head
- *      (SPL, isd_config) is never written;
+ *      (SPL, isd_config) is never written; on the FM-1, a flash.bin that goes
+ *      on past 0x97000 (MEL's tapes outside the app, fm1pkg_make.py) has that
+ *      part written too, the same way, up to 0xE0000 at most;
  *   4. checks the CRC16 the package stores for flash.bin against everything it
  *      was served (the head too, which it never writes; a mismatch: up to two
  *      more passes, rewriting what differs), asks 0xF0000000 ("success"), then
@@ -39,12 +41,16 @@ _Static_assert(LDR_APP_HI <= LDR_REC_LO && LDR_REC_HI <= 0xC0000u && LDR_APP_LO 
                "SMK loader windows must stay below BTIF / USRTRIM and above the head");
 #define LDR_DATA_LO 0x9D000u                    /* (no window skipped: the SMK's records are in the VM, as the stock's) */
 #define LDR_DATA_HI 0x9D000u
+#define LDR_X_LO 0x9D000u                       /* (no free flash zone written) */
+#define LDR_X_HI 0x9D000u
 #else
 #define LDR_APP_HI 0x93000u
 #define LDR_REC_LO 0x93000u                     /* update records live above the app ... */
 #define LDR_REC_HI 0xFC000u                     /* ... and below Felucca's globals */
 #define LDR_DATA_LO 0x97000u                    /* never in Felucca's store (as Felucca 1.5.1): user data lives there */
 #define LDR_DATA_HI 0xE0000u                    /* (MEL's tapes, Felucca's projects and samples), it may look like one */
+#define LDR_X_LO 0x97000u                       /* a package's flash.bin past the app: written here (MEL's tapes; */
+#define LDR_X_HI 0xE0000u                       /* the user data of another firmware there goes) */
 #endif
 
 static int ldr_fread(uint32_t off, void *p, uint32_t n);
@@ -118,16 +124,41 @@ static void ldr_records_drop(void)
     }
 }
 
+/* one sector of the package (sec) to the flash at s, unless it is there already; verified (cur: a buffer) */
+static int ldr_sector(uint32_t s, const uint8_t *sec, uint8_t *cur)
+{
+    uint32_t k, tries;
+    if (ldr_fread(s, cur, 0x1000u))
+        return -8;
+    if (ota_memeq(sec, cur, 0x1000u))
+        return 0;
+    for (tries = 0; tries < 2u; tries++) {
+        if (ldr_erase(s))
+            return -9;
+        for (k = 0; k < 0x1000u; k += 256u)
+            if (ldr_prog(s + k, sec + k, 256))
+                return -10;
+        if (ldr_fread(s, cur, 0x1000u))
+            return -8;
+        if (ota_memeq(sec, cur, 0x1000u))
+            return 0;
+    }
+    return -11;                                          /* verify failed twice */
+}
+
 static int ldr_pass(void)
 {
     static uint8_t hdr[0x400], sec[0x1000], cur[0x1000];
-    uint32_t i, k, fl_off, fl_size, ota_off, ota_len, key, s, n, want, crc = 0, done = 0;
+    uint32_t i, k, fl_off, fl_size, ota_off, ota_len, key, s, n, want, crc = 0, done = 0, total;
     int rc;
     /* 1. UFW header + entry list (ota.c) */
     if ((rc = ota_ufw(hdr, &fl_off, &fl_size, &ota_off, &ota_len, &want)) != 0)
         return rc;
     if (!fl_off || fl_size < LDR_APP_HI)
         return -3;
+    if (fl_size > LDR_X_LO && (fl_size > LDR_X_HI || (fl_size - LDR_X_LO) % 0x1000u))
+        return -3;                                       /* (the free flash zone: whole sectors, inside it) */
+    total = LDR_APP_HI - LDR_APP_LO + (fl_size > LDR_X_LO ? fl_size - LDR_X_LO : 0u);
     /* 2. the package's app area must decrypt with this chip's key */
     if ((rc = ldr_chip_key(&key)) != 0)
         return -40 + rc;
@@ -152,29 +183,25 @@ static int ldr_pass(void)
             if (ota_read(fl_off + s + k, sec + k, 512))
                 return -7;
         crc = ota_crc16(sec, 0x1000u, crc);
-        if (ldr_fread(s, cur, 0x1000u))
-            return -8;
-        if (!ota_memeq(sec, cur, 0x1000u)) {
-            uint32_t tries;
-            for (tries = 0; tries < 2u; tries++) {
-                if (ldr_erase(s))
-                    return -9;
-                for (k = 0; k < 0x1000u; k += 256u)
-                    if (ldr_prog(s + k, sec + k, 256))
-                        return -10;
-                if (ldr_fread(s, cur, 0x1000u))
-                    return -8;
-                if (ota_memeq(sec, cur, 0x1000u))
-                    break;
-            }
-            if (tries == 2u)
-                return -11;                              /* verify failed twice */
-        }
+        if ((rc = ldr_sector(s, sec, cur)) != 0)
+            return rc;
         done += 0x1000u;
-        ldr_progress(done, LDR_APP_HI - LDR_APP_LO);
+        ldr_progress(done, total);
     }
     for (s = LDR_APP_HI; s < fl_size; s += n) {          /* (a flash.bin longer than the app area) */
         n = fl_size - s < 512u ? fl_size - s : 512u;
+        if (s >= LDR_X_LO && s < LDR_X_HI) {             /* the free flash zone: written, a sector at a time */
+            n = 0x1000u;
+            for (k = 0; k < n; k += 512u)
+                if (ota_read(fl_off + s + k, sec + k, 512))
+                    return -7;
+            crc = ota_crc16(sec, n, crc);
+            if ((rc = ldr_sector(s, sec, cur)) != 0)
+                return rc;
+            done += n;
+            ldr_progress(done, total);
+            continue;
+        }
         if (ota_read(fl_off + s, sec, n))
             return -7;
         crc = ota_crc16(sec, n, crc);

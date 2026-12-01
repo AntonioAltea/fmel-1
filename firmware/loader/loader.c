@@ -29,9 +29,10 @@
  * driver also refuses every protected range on its own, FL_GUARD) */
 #define FL_RANGE_OK(off, n) FL_LDR_RANGE_OK(off, n)
 #else
-/* the loader may write the app area and erase update records; never the head, nor the user data in
- * [0x97000, 0xE0000) (MEL's tapes, Felucca's projects; never a record: ldr_core.c), as Felucca 1.5.1 */
-#define FL_RANGE_OK(off, n) (FL_IN(off, n, 0x4000u, 0x97000u) || FL_IN(off, n, 0xE0000u, 0xFC000u))
+/* the loader may write the app area and erase update records; never the head. The user data in [0x97000, 0xE0000)
+ * (Felucca's projects; never a record: ldr_core.c, as Felucca 1.5.1) only when the package carries that zone (MEL's
+ * tapes outside the app: LDR_X_LO..LDR_X_HI) */
+#define FL_RANGE_OK(off, n) FL_IN(off, n, 0x4000u, 0xFC000u)
 #endif
 #include "fm1_flash.h"
 #include "../src/libc.c"

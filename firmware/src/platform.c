@@ -504,6 +504,8 @@ void fm1_cstart(void)
     flash_ok = FL_JEDEC_OK(smk_jedec);
 #else
     flash_ok = FL_JEDEC_OK(FL_FAR(fl_jedec_ram)());
+    fl_plain_window_init();                     /* the data area (0x93000..) reads plain through XIP, as the SDK maps
+                                                 * its VM: MEL's tapes in the free flash (.xzone, 0x97000) */
 #endif
     ota_boot_cleanup();
     lcd_init();

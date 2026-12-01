@@ -27,7 +27,7 @@
  *   SEQ    SEQ     16 steps of up to 4 notes: STEP, LENGTH, SWING, GATE (the tempo shown); PLAY start / stop, REC record
  *                  (step recording: SEL is a rest, with keys held a tie; playing: a key held on ties, SEL held
  *                  erases); REC held 1 s clears the pattern
- *   PRESETS the sound: A FLUTE, B CHOIR, C CELLO, D VIBES, E PIANO (a track selector: it stops at A and E; HOME goes
+ *   PRESETS the sound: A FLUTE, B CHOIR, C CELLO, D VIBES, E PIANO, F VIOLINS (a track selector: it stops at A and F; HOME goes
  *          round)   ALGORITHM the tempo, anywhere
  *   ENV    HOLD    the notes stay after you let go; the next chord replaces them
  *          held    ENV held 0.6 s: HALF SPEED on / off (as the M4000D's switch): the motor at half speed, the tapes an
@@ -96,6 +96,7 @@ static const int8_t IMA_IDX[8] = {-1, -1, -1, -1, 2, 4, 6, 8};
 typedef struct {                                /* a head on a tape: the decoder and the interpolator (block ADPCM: pred
                                                  * and idx are its last two samples) */
     const mel_zone_t *z;
+    const uint8_t *d;                           /* its zone's samples (MEL_DATA, or MEL_XDATA: the free flash) */
     uint32_t pos, frac;                         /* next sample to decode; where we are between s[1] and s[2], Q16 */
     uint32_t blk;                               /* (kind 2) the byte of its block, from the zone's start */
     int32_t pred, idx, gain, s[4];              /* the last four samples (4-point Hermite between the middle two) */
@@ -189,7 +190,7 @@ static int32_t adpcm_next(head_t *h)
     uint32_t b, code;
     int32_t step, vd, p;
     if (z->kind == 2u) {                        /* 8-bit PCM, packed (gen_tapes.py pack8); pred, idx: the last two samples */
-        const uint8_t *blk = &MEL_DATA[z->off + h->blk];
+        const uint8_t *blk = &h->d[h->blk];
         uint32_t hd = blk[0], w = hd & 15u, bit = (h->pos & 15u) * w;
         b = (uint32_t)(blk[1u + (bit >> 3)] | blk[2u + (bit >> 3)] << 8) >> (bit & 7u);
         p = ((BLK_FILT[hd >> 4][0] * h->pred + BLK_FILT[hd >> 4][1] * h->idx + 32) >> 6)
@@ -207,7 +208,7 @@ static int32_t adpcm_next(head_t *h)
         return p * 256;
     }
     if (z->kind == 4u) {                        /* 6-bit block ADPCM (the piano): 32 samples in 25 bytes */
-        const uint8_t *blk = &MEL_DATA[z->off + (h->pos >> 5) * 25u];
+        const uint8_t *blk = &h->d[(h->pos >> 5) * 25u];
         uint32_t bit = (h->pos & 31u) * 6u, hd = blk[0];
         b = (uint32_t)(blk[1u + (bit >> 3)] | blk[2u + (bit >> 3)] << 8) >> (bit & 7u);
         code = b & 63u;
@@ -224,7 +225,7 @@ static int32_t adpcm_next(head_t *h)
         return h->pred;
     }
     if (z->kind == 0u) {                        /* block ADPCM; pred, idx: the last two samples */
-        const uint8_t *blk = &MEL_DATA[z->off + (h->pos >> 5) * 17u];
+        const uint8_t *blk = &h->d[(h->pos >> 5) * 17u];
         uint32_t i = h->pos & 31u, hd = blk[0];
         b = blk[1u + (i >> 1)];
         code = i & 1u ? b >> 4 : b & 15u;
@@ -240,7 +241,7 @@ static int32_t adpcm_next(head_t *h)
         }
         return h->pred;
     }
-    b = MEL_DATA[z->off + (h->pos >> 1)];
+    b = h->d[h->pos >> 1];
     code = h->pos & 1u ? b >> 4 : b & 15u;
     step = IMA_STEP[h->idx];
     vd = step >> 3;
@@ -260,6 +261,39 @@ static int32_t adpcm_next(head_t *h)
     return h->pred;
 }
 
+/* The tapes in the free flash (gen_tapes.py XZONE: the violins). On the FM-1 MEL_XDATA is not in the app but at flash
+ * 0x97000 (app.ld .xzone), where the update loader writes it from the package; what is there may be something else
+ * (another firmware's data, an install that left it out): it plays only if its head and CRC32 are the ones this build
+ * was made with (mel_x_check, at boot), else its zones sound silent. */
+#if MEL_XLEN
+static uint8_t mel_x_ok;
+static void mel_x_check(void)
+{
+    static const uint8_t HEAD[16] = {'M', 'E', 'L', 'X', MEL_XLEN & 255u, MEL_XLEN >> 8 & 255u, MEL_XLEN >> 16 & 255u,
+                                     MEL_XLEN >> 24, MEL_XCRC & 255u, MEL_XCRC >> 8 & 255u, MEL_XCRC >> 16 & 255u,
+                                     MEL_XCRC >> 24, 'T', 'A', 'P', 'E'};
+    const volatile uint8_t *x = MEL_XDATA;      /* (read as it is in the flash: not as the compiler knows it) */
+    uint32_t i, k, c = 0xFFFFFFFFu;
+    for (i = 0; i < 16u; i++)
+        if (x[i] != HEAD[i])
+            return;
+    for (i = 0; i < MEL_XLEN; i++) {
+        c ^= x[16u + i];
+        for (k = 0; k < 8u; k++)
+            c = c >> 1 ^ (0xEDB88320u & -(c & 1u));
+    }
+    mel_x_ok = ~c == MEL_XCRC;
+}
+#endif
+static const uint8_t *zone_data(const mel_zone_t *z)
+{
+#if MEL_XLEN
+    if (z->off & MEL_XOFF)
+        return mel_x_ok ? &MEL_XDATA[16u + (z->off & ~MEL_XOFF)] : MEL_DATA;   /* (not there: silent, gain 0) */
+#endif
+    return &MEL_DATA[z->off];
+}
+
 /* put a head on tape t samples in (MEL_RATE's; past the end of the recording: round its loop) */
 static void head_start(head_t *h, const mel_zone_t *z, uint32_t t, int32_t gain, uint32_t note, uint32_t upcut)
 {
@@ -267,6 +301,11 @@ static void head_start(head_t *h, const mel_zone_t *z, uint32_t t, int32_t gain,
     t >>= z->sh;                                /* (in the zone's own samples from here) */
     p = t < z->n ? t : z->ls + (t - z->ls) % (z->n - z->ls);
     h->z = z;
+    h->d = zone_data(z);
+#if MEL_XLEN
+    if ((z->off & MEL_XOFF) && !mel_x_ok)
+        gain = 0;
+#endif
     k = p / MEL_CK;
     ck = MEL_CKS[z->ck + k];
     h->pos = k * MEL_CK;
@@ -646,7 +685,7 @@ static const int16_t PINFO[NP][4] = {           /* lo, hi, default, step */
     {0, 5, 0, 1},
 };
 
-#define SET_VER 16u                             /* (13 .. 15: six sounds, the SAX too: 15 E SAX, F PIANO; 14: E PIANO, F SAX; 13: as 14, VELOCITY's place unused; 11, 12: five sounds, before the SAX; 11: the old EQ, LOW MID FREQ HIGH where SPEAKER is; 10: before COLOUR; 7 .. 9: as 10, but the piano's PLAY (7: the
+#define SET_VER 17u                             /* (16: five sounds, before the VIOLINS (as 11, 12); 13 .. 15: six sounds, the SAX too: 15 E SAX, F PIANO; 14: E PIANO, F SAX; 13: as 14, VELOCITY's place unused; 11, 12: five sounds, before the SAX; 11: the old EQ, LOW MID FREQ HIGH where SPEAKER is; 10: before COLOUR; 7 .. 9: as 10, but the piano's PLAY (7: the
                                                  * tapes', 8, 9: an earlier piano's) starts again from its own) */
 #define SET_PIANO 4u                            /* (E: the piano, in every version's settings) */
 #define NPLAY 4u                                /* PLAY's TONE PITCH ATTACK RELEASE: each sound its own */
@@ -1025,7 +1064,7 @@ static void app_init(void)
         n = NP; p = u->p; st = &u->steps[0][0]; pl = u->play;
     } else if (!settings_load(&s, sizeof s) && s.ver >= 13u && s.ver <= 15u && s.np == NP) {
         n = NP; p = s.p; st = &s.steps[0][0]; pl = s.play; npl = NSETS15;
-    } else if (!settings_load(r, sizeof *r) && (r->ver == 11u || r->ver == 12u) && r->np == NP) {
+    } else if (!settings_load(r, sizeof *r) && (r->ver == 11u || r->ver == 12u || r->ver == 16u) && r->np == NP) {
         n = NP; p = r->p; st = &r->steps[0][0]; pl = r->play; npl = NSETS12;
     } else if (!settings_load(q, sizeof *q) && q->ver >= 7u && q->ver <= 10u && q->np == NP - 1u) {
         n = NP - 1u; p = q->p; st = &q->steps[0][0]; pl = q->play; npl = NSETS12;
@@ -1050,6 +1089,10 @@ static void app_init(void)
                                                  * from its own (before 8 it had the tapes'; E in every version: not
                                                  * MEL_SET_STRUCK, which has the vibraphone too since 16) */
         uint32_t st = k / NPLAY, i = k % NPLAY, os = n && s.ver >= 13u && s.ver <= 15u ? new_set(s.ver, st) : st;   /* (where it was stored) */
+        if (n && s.ver < 17u && st >= NSETS12) {   /* (a sound newer than the settings, the VIOLINS: its own) */
+            set.play[st][i] = (int16_t)MEL_SET_PLAY[st][i];
+            continue;
+        }
         set.play[st][i] = pl && os < npl && (s.ver >= 10u || st != SET_PIANO) ? play_ok(i, pl[os][i])
                         : n && st != SET_PIANO ? set.p[P_TONE + i] : (int16_t)MEL_SET_PLAY[st][i];
     }
@@ -1065,6 +1108,9 @@ static void app_init(void)
     apply();
     for (k = 0; k < 27u; k++)
         held_note[k] = 255;
+#if MEL_XLEN
+    mel_x_check();
+#endif
 #if BOARD_SMK37
     smk_init();
 #endif

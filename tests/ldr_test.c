@@ -18,11 +18,15 @@
 #define T_APP_HI 0x9D000u                   /* end of the app area the loader writes */
 #define T_REC 0xBFF00u                      /* the update record (ota.c OTA_RES) */
 #define T_ERASE_HI 0xC0000u                 /* nothing erased at or above (BTIF, USRTRIM, ...) */
+#define T_X_LO 0u                           /* (no free flash zone) */
+#define T_X_HI 0u
 #else
 #define FELUCCA_ID "ota-FM-1_900"
 #define T_APP_HI 0x93000u
 #define T_REC 0xE4F00u
 #define T_ERASE_HI 0xFC000u
+#define T_X_LO 0x97000u                     /* the free flash zone a package may carry (MEL's tapes) */
+#define T_X_HI 0xE0000u
 #endif
 
 static uint8_t nor[0x100000], *logical;
@@ -113,7 +117,8 @@ static int ldr_prog(uint32_t off, const void *p, uint32_t n)
 {
     const uint8_t *s = p;
     uint32_t i;
-    if (off < 0x4000u || off + n > T_APP_HI || ((off & 0xFFu) + n) > 256u) bad_range++;
+    if (off < 0x4000u || (off + n > T_APP_HI && !(off >= T_X_LO && off + n <= T_X_HI)) || ((off & 0xFFu) + n) > 256u)
+        bad_range++;
     for (i = 0; i < n; i++) nor[off + i] &= s[i];
     return 0;
 }
@@ -154,6 +159,20 @@ static uint32_t flash_off(const uint8_t *lg)        /* flash.bin offset in the l
     return 0;
 }
 
+static uint32_t flash_len(const uint8_t *lg)        /* flash.bin's size */
+{
+    uint8_t h[0x400];
+    uint32_t i, n;
+    memcpy(h, lg, sizeof h);
+    ota_jl_enc(h, 0x40);
+    n = ota_rd16(h + 8);
+    for (i = 0; i < n; i++) {
+        uint8_t *e = h + 0x40 + i * 0x50u;
+        ota_jl_enc(e, 0x50);
+        if (ota_rd16(e) == 0) return ota_rd32(e + 12);
+    }
+    return 0;
+}
 static int check(const char *what, int ok) { printf("%-56s %s\n", what, ok ? "ok" : "FAIL"); return ok ? 0 : 1; }
 
 static void put_record_at(uint32_t at)
@@ -278,6 +297,34 @@ int main(int argc, char **argv)
         flash_unknown = 0;
     }
     bad += check("protected ranges untouched (SMK: BTIF, USRTRIM, USR, key_mac)", protect_ok());
+    /* the free flash zone (FM-1): written when the package carries it, left alone when it does not */
+    {
+        uint32_t nlen = flash_len(logical), olen2 = flash_len(old), i, same = 1;
+        static uint8_t zone[0x100000];
+        if (nlen > T_X_LO && T_X_HI > T_X_LO) {
+            memcpy(nor, old + ofo, T_APP_HI);
+            for (i = T_X_LO; i < T_X_HI; i++) nor[i] = (uint8_t)(i * 7u + 3u);   /* another firmware's data */
+            put_record();
+            bad_range = 0;
+            rc = ldr_session();
+            bad += check("a package with the free flash zone: written there", rc == 0 && bad_range == 0
+                         && !memcmp(nor + T_X_LO, logical + nfo + T_X_LO, nlen - T_X_LO));
+            for (i = nlen; i < T_X_HI; i++) same &= nor[i] == (uint8_t)(i * 7u + 3u);
+            bad += check("... and nothing past its end", same);
+        }
+        if (olen2 <= T_X_LO && T_X_HI > T_X_LO) {    /* the other package, without one: the zone stays */
+            uint8_t *nw = logical;
+            size_t nwl = logical_len;
+            logical = old; logical_len = olen;
+            for (i = T_X_LO; i < T_X_HI; i++) nor[i] = (uint8_t)(i * 5u + 1u);
+            memcpy(zone, nor, sizeof nor);
+            put_record();
+            rc = ldr_session();
+            bad += check("a package without it: the zone untouched", rc == 0
+                         && !memcmp(nor + T_X_LO, zone + T_X_LO, T_X_HI - T_X_LO));
+            logical = nw; logical_len = nwl;
+        }
+    }
     printf("%s\n", bad ? "LOADER TEST FAILED" : "loader test passed");
     return bad != 0;
 }

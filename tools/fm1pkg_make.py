@@ -129,7 +129,21 @@ def sdk_file(rel):
         raise SystemExit(f"fm1pkg_make: {path}: {e.strerror}. Set AC79_SDK to a JieLi AC79 SDK checkout.")
 
 
-def flash_image(app, key):
+XZONE_LO, XZONE_HI = 0x97000, 0xE0000                 # FM-1: the free flash the update loader also writes (ldr_core.c)
+
+
+def looks_like_record(f, lo, hi):
+    """a sector of [lo, hi) whose last 256 bytes read as an update record (the SPL would run the loader)"""
+    for s in range(lo + 0x1000, hi + 1, 0x1000):
+        r = f[s - 0x100:s - 0x100 + 80]
+        c = r[0] | r[1] << 8
+        if r[6:8] == b"\x41\x54" and c and c == crc16(r[2:80]):
+            return s - 0x1000
+    return None
+
+
+def flash_image(app, key, xzone=b""):
+    """flash.bin; xzone (FM-1): plain bytes at XZONE_LO, written by the update loader too (MEL's tapes outside the app)"""
     spl = sdk_file("uboot.boot")                         # SDK SPL, BANKCB-encoded as in the SDK
     cfg_tool = sdk_file("cfg_tool.bin")
     eq = sdk_file("cfg/eq_cfg_hw.bin")
@@ -174,6 +188,17 @@ def flash_image(app, key):
     if 0x4000 + len(region) > FLASH_SIZE:          # (the update loader writes up to FLASH_SIZE only)
         raise SystemExit(f"app area too large: ends at 0x{0x4000 + len(region):x}, past 0x{FLASH_SIZE:x}")
     f[0x4000:0x4000 + len(region)] = region
+    if xzone:
+        if BOARD != "fm1":
+            raise SystemExit("fm1pkg_make: the free flash zone is the FM-1's only")
+        end = XZONE_LO + (len(xzone) + 0xFFF) // 0x1000 * 0x1000
+        if end > XZONE_HI:
+            raise SystemExit(f"free flash: {len(xzone)} B, past 0x{XZONE_HI:x}")
+        f += b"\xFF" * (end - len(f))                    # ([FLASH_SIZE, XZONE_LO): never written, 0xFF)
+        f[XZONE_LO:XZONE_LO + len(xzone)] = xzone
+        bad = looks_like_record(f, XZONE_LO, end)
+        if bad is not None:
+            raise SystemExit(f"free flash: the sector at 0x{bad:x} ends as an update record")
     return bytes(f)
 
 
