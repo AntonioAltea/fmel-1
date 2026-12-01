@@ -28,7 +28,7 @@ flattened out of the samples, so its loop is level; the zone carries the decay a
 tape runs: a held note dies as the real one does, and a note restarted mid-tape starts as quiet as the tape is.
 The piano (tools/get_piano.sh: six keys of the Salamander Grand Piano V3, CC BY 3.0, as Erik37's bank and engine play
 them) is not a Mellotron tape, and is played clean, in 6-bit block ADPCM (BITS6): FIXED_LEN of each key at 22050 Hz, outside the budget, its decay measured and put back by the firmware
-as the vibraphone's (DECAYS), struck anew at every press, an octave up from its keys (OCTAVE).
+as the vibraphone's (DECAYS), struck anew at every press as the vibraphone is (STRUCK), an octave up from its keys (OCTAVE).
 """
 import argparse
 import re
@@ -61,9 +61,11 @@ SHIFT_ELSE = 1                                     # RATE >> 1: the tapes at 110
 UPCUT = set()                                      # (none now) sets whose notes well above their tape's root play through its band's
                                                    # low-pass (mel.c: the hiss and breath sped up above it; heard on the
                                                    # flute over F5, blind test 2026-10-30)
-STRUCK = {"Piano"}                                 # sets a key strikes anew: its tape from the start at every press
-                                                   # (a tape's key pressed again goes on where its tape is: the
-                                                   # vibraphone as quiet as it has died away to, a piano never)
+STRUCK = {"Piano", "Vibes"}                       # sets a key strikes anew: its tape from the start at every press
+                                                   # (a tape's key pressed again goes on where its tape is; the
+                                                   # vibraphone did too, and under the pedal or a long RELEASE its
+                                                   # notes came back quieter and quieter, without their strike:
+                                                   # heard by players, 2026-11)
 PLAY = {"Piano": (100, 0, 0, 31)}                  # a set's own PLAY to start from (TONE PITCH ATTACK RELEASE; else
 PLAY_ELSE = (72, 0, 4, 18)                         # the tapes'): the piano TONE open, ATK 0 (its strike as recorded),
                                                    # REL 31 (the dampers: ~0.1 s)

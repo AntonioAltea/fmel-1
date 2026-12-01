@@ -52,7 +52,7 @@ Every control on the surface does one thing, always. A light means something is 
 | SEQ REC | recording on / off; held 1 s: the pattern cleared (again within 5 s: back) |
 
 The pads light in each sound's colour, the chosen one brighter while it plays. Where a fader is, is its value: the
-four are read, not saved. The SMK-37's TRS jack is a MIDI output; MIDI comes in over USB only.
+four are read, not saved. The SMK-37's TRS jack is a MIDI output; MIDI comes in over USB only, on SETUP > MIDI's CHANNEL (OMNI: any); the keys go out on it (OMNI: 1).
 
 ## Build
 

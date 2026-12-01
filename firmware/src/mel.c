@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* MEL: a tape keyboard for the FM-1, after the Mellotron M400, with a love of old tape. Every key has its own tape:
  * press it and the tape runs past the head; let go and a spring pulls it back (pressed again before it is back, it
- * starts where it is). Built on Dinghy (its platform.c: updates, the USB rescue, USB-MIDI, USB audio, the panel,
+ * starts where it is; the piano and the vibraphone are struck anew). Built on Dinghy (its platform.c: updates, the USB rescue, USB-MIDI, USB audio, the panel,
  * the screen, settings).
  *
  * The panel: a button is a section; pressed again it turns its pages; SELECT is the hand on the reel. On every page the
@@ -19,6 +19,8 @@
  *                  as on the M400), SCREEN (the old-tape look / clean), COLOUR; the SMK-37: VELOCITY (how much
  *                  how hard you play changes the level; 0: none)
  *          SOUNDS  GLO again: PLAY OWN (each sound its own PLAY) / SHARED (one for all); every sound's PLAY, a table
+ *          MIDI    GLO again: CHANNEL, OMNI or 1..16: the one heard (the keys sent out on it; OMNI: 1); the 16
+ *                  channels, those heard lit, where messages come marked
  *   ARP    ARP     on / off and its page: MODE, RATE, OCTAVES, GATE
  *   SEQ    SEQ     16 steps of up to 4 notes: LENGTH, GATE, STEP, SWING; PLAY start / stop, REC record
  *                  (step recording: SEL is a rest); REC held 1 s clears the pattern
@@ -28,7 +30,7 @@
  *          held    ENV held 0.6 s: HALF SPEED on / off (as the M4000D's switch): the motor at half speed, the tapes an
  *                  octave down and twice as long, its wow and flutter slower; it slows down and speeds up in ~0.4 s
  *   OCT- OCT+   SAVE (it also saves itself)
- *   USB-MIDI notes in (any channel), sustain pedal, mod wheel = the vibrato's DEPTH, pitch bend = the motor (+-2 semitones)
+ *   USB-MIDI notes in (SETUP > MIDI's CHANNEL), sustain pedal, mod wheel = the vibrato's DEPTH, pitch bend = the motor (+-2 semitones)
  *   SMK-37 (BOARD_SMK37, SMK37.md): the 37 keys with velocity, the pads, faders, wheels and pedal on top: mel_smk.h
  *
  * The sound: mel_fx.c (the tape, then EQ, VIBRATO, ECHO, REVERB). The screen: mel_ui.c. ARP and SEQ:
@@ -317,7 +319,7 @@ static void voice_head(uint32_t vi)             /* the heads on the current soun
                    layer_note(note, p_loct), MEL_SET_UPCUT[(ly - 1u) % MEL_NSETS]);
 }
 
-static int struck(void)                        /* the piano is on either track: a key strikes anew */
+static int struck(void)                        /* the piano or the vibraphone on either track: a key strikes anew */
 {
     uint32_t ly = p_layer;
     return MEL_SET_STRUCK[p_sound % MEL_NSETS] || (ly && MEL_SET_STRUCK[(ly - 1u) % MEL_NSETS]);
@@ -328,7 +330,9 @@ static void voice_start(uint32_t vi)
     voice[vi].pnote = (uint8_t)note;
     voice[vi].det = (int32_t)(hsh >> 24) - 128;   /* this key's tape: its own tuning (DRIFT) */
     if (struck())
-        tpos[note] = 0;                         /* the piano (on either track): a new strike, its tape from the start */
+        tpos[note] = 0;                         /* the piano, the vibraphone (either track): a new strike, its tape from
+                                                 * the start, as loud as the first (the vibraphone went on where its
+                                                 * tape had died away to: under the pedal, quieter and quieter) */
     voice_head(vi);
     voice[vi].amp = 0;
     voice[vi].ended = p_tape8 && tpos[note] >= TAPE_LEN;
@@ -547,8 +551,8 @@ static void note_on(uint32_t note)
     uint32_t v, pick = 0, best = 0xFFFFFFFFu;
     int st = struck();
     t_hit = fm1_ms;
-    for (v = 0; v < NV && !st; v++)         /* its own voice still sounding: the tape just goes on (the piano: a
-                                                 * new strike in a voice of its own, the last one dying away) */
+    for (v = 0; v < NV && !st; v++)         /* its own voice still sounding: the tape just goes on (the piano, the
+                                                 * vibraphone: a new strike in a voice of its own, the last one dying away) */
         if ((voice[v].busy || voice[v].gate) && voice[v].note == note) {
             voice[v].gate = 1;
             voice[v].age = ++ages;
@@ -591,7 +595,8 @@ static void src_set(uint32_t note, uint32_t set_b, uint32_t clr_b)
     if (!was && now) note_on(note);
     else if (was && !now) note_off(note);
     else if (now & ~was & ~(uint32_t)(S_LATCH | S_PED) && struck())
-        note_on(note);                          /* the piano: a key played again under the pedal or HOLD strikes it */
+        note_on(note);                          /* the piano, the vibraphone: a key played again under the pedal or HOLD
+                                                 * strikes it */
 }
 static int quiet(void)
 {
@@ -611,8 +616,9 @@ enum {
     P_VRATE, P_VDEPTH, P_VTONE, P_VMIX,         /* FX: VIBRATO */
     P_ETIME, P_EFB, P_ETONE, P_EMIX,            /*     ECHO */
     P_RSIZE, P_RTONE, P_RTYPE, P_RMIX,          /*     REVERB */
-    P_SPK, P_VEL, P_RSV2, P_RSV3,               /* EQ (the three after it: the old EQ's places; VELOCITY, SETUP's on
-                                                 * the SMK-37, in the first) */
+    P_SPK, P_VEL, P_MCH, P_RSV3,                /* EQ (the three after it: the old EQ's places; VELOCITY, SETUP's on
+                                                 * the SMK-37, in the first; MIDI's CHANNEL in the second, 0 in
+                                                 * every older setting: OMNI, as it was) */
     P_BPM, P_TUNE, P_LEN, P_LOOK,               /* SETUP */
     P_AMODE, P_ARATE, P_AOCT, P_AGATE,          /* ARP */
     P_SLEN, P_SGATE, P_STEP, P_SWING,           /* SEQ */
@@ -629,7 +635,7 @@ static const int16_t PINFO[NP][4] = {           /* lo, hi, default, step */
     {0, 100, 80, 1}, {0, 100, 50, 1}, {0, 100, 70, 1}, {0, 100, 100, 1},   /* (VIBRATO: 5.5 Hz, on) */
     {0, 100, 38, 1}, {0, 100, 35, 1}, {0, 100, 45, 1}, {0, 100, 0, 1},
     {0, 100, 55, 1}, {0, 100, 45, 1}, {0, 1, 1, 1}, {0, 100, 34, 1},
-    {0, 3, 0, 1}, {0, 100, 50, 1}, {0, 0, 0, 1}, {0, 0, 0, 1},
+    {0, 3, 0, 1}, {0, 100, 50, 1}, {0, 16, 0, 1}, {0, 0, 0, 1},
     {40, 240, 90, 1}, {-50, 50, 0, 1}, {0, 1, 0, 1}, {0, 1, 1, 1},
     {0, 4, 0, 1}, {0, 5, 3, 1}, {1, 3, 1, 1}, {10, 100, 60, 5},
     {1, 16, 16, 1}, {10, 100, 80, 5}, {0, 15, 0, 1}, {0, 100, 0, 5},
@@ -639,6 +645,7 @@ static const int16_t PINFO[NP][4] = {           /* lo, hi, default, step */
 
 #define SET_VER 16u                             /* (13 .. 15: six sounds, the SAX too: 15 E SAX, F PIANO; 14: E PIANO, F SAX; 13: as 14, VELOCITY's place unused; 11, 12: five sounds, before the SAX; 11: the old EQ, LOW MID FREQ HIGH where SPEAKER is; 10: before COLOUR; 7 .. 9: as 10, but the piano's PLAY (7: the
                                                  * tapes', 8, 9: an earlier piano's) starts again from its own) */
+#define SET_PIANO 4u                            /* (E: the piano, in every version's settings) */
 #define NPLAY 4u                                /* PLAY's TONE PITCH ATTACK RELEASE: each sound its own */
 #define NSETS12 5u                              /* the sounds in settings before 13 */
 #define NSETS15 6u                              /* the sounds in settings 13 .. 15 (the SAX among them) */
@@ -765,15 +772,16 @@ static char *put_int(char *p, int32_t v, int sign)
 }
 
 /* ---- the pages: a button is a section (a group of pages); its knobs, what they show */
-enum { PG_PLAY, PG_LAYER, PG_TAPE, PG_WEAR, PG_VIB, PG_ECHO, PG_VERB, PG_EQ, PG_SETUP, PG_SOUNDS, PG_ARP, PG_SEQ, NPG };
+enum { PG_PLAY, PG_LAYER, PG_TAPE, PG_WEAR, PG_VIB, PG_ECHO, PG_VERB, PG_EQ, PG_SETUP, PG_SOUNDS, PG_MIDI, PG_ARP, PG_SEQ,
+       NPG };
 enum { G_PLAY, G_LAYER, G_LOFI, G_FX, G_EQ, G_SETUP, G_ARP, G_SEQ, NG };
-static const uint8_t PG_GROUP[NPG] = {G_PLAY, G_LAYER, G_LOFI, G_LOFI, G_FX, G_FX, G_FX, G_EQ, G_SETUP, G_SETUP, G_ARP,
+static const uint8_t PG_GROUP[NPG] = {G_PLAY, G_LAYER, G_LOFI, G_LOFI, G_FX, G_FX, G_FX, G_EQ, G_SETUP, G_SETUP, G_SETUP, G_ARP,
                                       G_SEQ};
 static const uint8_t G_FIRST[NG] = {PG_PLAY, PG_LAYER, PG_TAPE, PG_VIB, PG_EQ, PG_SETUP, PG_ARP, PG_SEQ};
-static const uint8_t G_COUNT[NG] = {1, 1, 2, 3, 1, 2, 1, 1};
+static const uint8_t G_COUNT[NG] = {1, 1, 2, 3, 1, 3, 1, 1};
 static const char *const G_NAME[NG] = {"PLAY", "LAYER", "LOFI", "FX", "EQ", "SETUP", "ARP", "SEQ"};
 static const char *const PG_NAME[NPG] = {"PLAY", "LAYER", "TAPE", "WEAR", "VIBRATO", "ECHO", "REVERB", "EQ", "SETUP",
-                                         "SOUNDS", "ARP", "SEQ"};
+                                         "SOUNDS", "MIDI", "ARP", "SEQ"};
 enum { F_NUM, F_ST, F_DB, F_CT, F_PCT, F_EMS, F_VHZ, F_X, F_STEP, F_BPM, F_SND, F_OCT, F_ENUM };
 typedef struct {
     uint8_t pid, fmt;
@@ -785,6 +793,8 @@ static const char *const N_LOOK[2] = {"CLEAN", "TAPE"};
 static const char *const N_PMODE[2] = {"SHARED", "OWN"};
 static const char *const N_SPK[4] = {"FLAT", "LOWCUT", "BASS+", "HIGHCUT"};   /* (Felucca's, and HIGHCUT) */
 static const char *const N_RTYPE[2] = {"HALL", "PLATE"};
+static const char *const N_MCH[17] = {"OMNI", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14",
+                                      "15", "16"};
 static const char *const ARP_MODE[5] = {"UP", "DOWN", "UP+DN", "RANDOM", "PLAYED"};
 static const char *const ARP_RATE[6] = {"1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"};
 static const ctl_t CTL[NPG][4] = {
@@ -803,6 +813,7 @@ static const ctl_t CTL[NPG][4] = {
      {0, 0, 0, 0}},
 #endif
     {{P_PMODE, F_ENUM, "PLAY", N_PMODE}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}},
+    {{P_MCH, F_ENUM, "CHANNEL", N_MCH}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}},
     {{P_AMODE, F_ENUM, "MODE", ARP_MODE}, {P_ARATE, F_ENUM, "RATE", ARP_RATE}, {P_AOCT, F_X, "OCTAVES", 0},
      {P_AGATE, F_PCT, "GATE", 0}},
     {{P_SLEN, F_NUM, "LENGTH", 0}, {P_SGATE, F_PCT, "GATE", 0}, {P_STEP, F_STEP, "STEP", 0}, {P_SWING, F_PCT, "SWING", 0}},
@@ -833,6 +844,7 @@ static void fmt_val(const ctl_t *c, int32_t v, char *s)   /* a parameter as the 
 
 /* ---- what the screen and the clock share */
 static uint32_t page, redraw = 0xFFu;           /* redraw bits: 1 header, 2 stage, 4 tapes, 8 plate */
+static uint32_t midi_ch_t[16];                  /* when a message last came on each MIDI channel (0: never) */
 static uint32_t touched = 99;                   /* the knob turned last (0..3), lit a moment */
 static uint32_t t_change, dirty, save_req;
 static uint8_t hold, pedal, g_last[NG];
@@ -972,6 +984,10 @@ static void go_group(uint32_t g)                /* a section's button: its page,
 
 static uint32_t prev_keys;
 static uint8_t held_note[27], midi_note[128];
+static uint32_t midi_och(void)                  /* the keys out on MIDI's CHANNEL (OMNI: 1) */
+{
+    return PV(P_MCH) ? (uint32_t)PV(P_MCH) - 1u : 0u;
+}
 
 static int16_t play_ok(uint32_t k, int32_t v)  /* a stored PLAY value, or its default if out of range */
 {
@@ -1028,16 +1044,17 @@ static void app_init(void)
             set.steps[k / 4u][k % 4u] = st[k] < 128u ? st[k] : 0u;
     }
     for (k = 0; k < MEL_NSETS * NPLAY; k++) {   /* every sound's PLAY: its own, or (new) as PLAY was; the piano's
-                                                 * from its own (before 8 it had the tapes') */
+                                                 * from its own (before 8 it had the tapes'; E in every version: not
+                                                 * MEL_SET_STRUCK, which has the vibraphone too since 16) */
         uint32_t st = k / NPLAY, i = k % NPLAY, os = n && s.ver >= 13u && s.ver <= 15u ? new_set(s.ver, st) : st;   /* (where it was stored) */
-        set.play[st][i] = pl && os < npl && (s.ver >= 10u || !MEL_SET_STRUCK[st]) ? play_ok(i, pl[os][i])
-                        : n && !MEL_SET_STRUCK[st] ? set.p[P_TONE + i] : (int16_t)MEL_SET_PLAY[st][i];
+        set.play[st][i] = pl && os < npl && (s.ver >= 10u || st != SET_PIANO) ? play_ok(i, pl[os][i])
+                        : n && st != SET_PIANO ? set.p[P_TONE + i] : (int16_t)MEL_SET_PLAY[st][i];
     }
     if (PV(P_PMODE) || !n)                      /* (OWN: the knobs are the sound playing's) */
         for (k = 0; k < NPLAY; k++)
             set.p[P_TONE + k] = set.play[PV(P_SOUND)][k];
     if (n && s.ver < 12u)                       /* (the old EQ's LOW was where SPEAKER is: FLAT) */
-        set.p[P_SPK] = set.p[P_RSV2] = set.p[P_RSV3] = 0;
+        set.p[P_SPK] = set.p[P_MCH] = set.p[P_RSV3] = 0;
     if (n && s.ver < 14u)                       /* (VELOCITY: new) */
         set.p[P_VEL] = PINFO[P_VEL][2];
     set.p[P_STEP] = 0;
@@ -1359,11 +1376,11 @@ static void app_loop(void)
 #endif
             in_set(held_note[k], S_KEY | (hold ? S_LATCH : 0u), 0);
             rec_note(held_note[k]);
-            midi_send(0x90, held_note[k], KEY_VEL(k));
+            midi_send(0x90u | midi_och(), held_note[k], KEY_VEL(k));
         }
         if (up >> k & 1u && held_note[k] < 128u) {
             in_set(held_note[k], pedal ? S_PED : 0u, S_KEY);
-            midi_send(0x80, held_note[k], 0);
+            midi_send(0x80u | midi_och(), held_note[k], 0);
             held_note[k] = 255;
         }
     }
@@ -1375,8 +1392,14 @@ static void app_loop(void)
     buttons();
     knobs();
 
-    while (midi_get(&st, &d1, &d2)) {           /* USB-MIDI and TRS in, any channel; PITCH moves it as it moves the keys */
+    while (midi_get(&st, &d1, &d2)) {           /* USB-MIDI and TRS in, on SETUP > MIDI's CHANNEL (OMNI: any); PITCH
+                                                 * moves it as it moves the keys */
         uint32_t ty = st & 0xF0u;
+        if (ty >= 0x80u && ty < 0xF0u) {        /* (a channel's: the MIDI page shows where it came) */
+            midi_ch_t[st & 15u] = fm1_ms ? fm1_ms : 1u;
+            if (PV(P_MCH) && (st & 15u) != (uint32_t)PV(P_MCH) - 1u)
+                continue;
+        }
         d1 &= 127u;
         if (ty == 0x90u && d2) {
             int32_t nt = (int32_t)d1 + PV(P_PITCH);

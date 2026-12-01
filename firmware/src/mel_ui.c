@@ -590,6 +590,27 @@ static void stage_sounds(void)                  /* SOUNDS: every sound's PLAY, t
     }
 }
 
+#define MIDI_SEEN_MS 250u                       /* a channel's lamp marked this long after a message on it */
+static uint8_t midi_seen_drawn;                 /* the MIDI page drawn with a channel marked */
+static void stage_midi(void)                    /* MIDI: the 16 channels, those heard lit (OMNI: all), where messages
+                                                 * come marked (the keyboard's channel, at a glance) */
+{
+    uint32_t k, ch = (uint32_t)PV(P_MCH);
+    char s[4];
+    midi_seen_drawn = 0;
+    for (k = 0; k < 16u; k++) {
+        int32_t x = 10 + (int32_t)(k % 8u) * 28, y = 14 + (int32_t)(k / 8u) * 40;
+        int on = !ch || ch == k + 1u, seen = midi_ch_t[k] && fm1_ms - midi_ch_t[k] < MIDI_SEEN_MS;
+        if (seen) {
+            rrect(x - 3, y - 3, 30, 32, 6, C_INK);
+            midi_seen_drawn = 1;
+        }
+        rrect(x, y, 24, 26, 4, on ? C_LAMP : C_BODY2);
+        put_int(s, (int32_t)k + 1, 0);
+        tx_c(x + 12, y + 5, &F16, s, on ? RGB(255, 252, 244) : C_INK2);
+    }
+}
+
 static void stage_arp(void)                     /* ARP: the mode, the arpeggio (the note sounding lit) */
 {
     uint32_t i, n = arp_n, lo = 127;
@@ -688,6 +709,12 @@ static int stage_moves(void)                    /* does the stage need drawing a
     case PG_VIB: case PG_TAPE: return 1;   /* (TAPE: the snake's tongue, stopped) */
     case PG_ECHO: return PV(P_EMIX) && fm1_ms - t_hit < (uint32_t)echo_ms(PV(P_ETIME)) * 40u + 200u;   /* (its repeats */
     case PG_VERB: return PV(P_RMIX) && fm1_ms - t_hit < (uint32_t)verb_ms() + 200u;   /* coming, its tail filling) */
+    case PG_MIDI: {                             /* (a channel's mark: on, and off again) */
+        uint32_t k;
+        for (k = 0; k < 16u; k++)
+            if (midi_ch_t[k] && fm1_ms - midi_ch_t[k] < MIDI_SEEN_MS) return 1;
+        return midi_seen_drawn;
+    }
     default: return 0;
     }
 }
@@ -706,7 +733,8 @@ static void ui_motion(void)                     /* the cassette's tape runs with
 static void draw_stage(void)
 {
     static void (*const STAGE[NPG])(void) = {stage_play, stage_layer, stage_tape, stage_wear, stage_vib, stage_echo, stage_verb,
-                                             stage_eq, stage_setup, stage_sounds, stage_arp, stage_seq};
+                                             stage_eq, stage_setup, stage_sounds, stage_midi, stage_arp,
+                                             stage_seq};
     cv_begin(240, STAGE_H, C_BODY);
     cv_oy = (STAGE_H - 108) / 2;
     STAGE[page]();

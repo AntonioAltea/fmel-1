@@ -106,12 +106,12 @@ static void smk_outer(uint32_t base)
             smk_note_vel[n] = smk_vel_last = (uint8_t)vel;
             in_set(n, S_KEY | (hold ? S_LATCH : 0u), 0);
             rec_note(n);
-            midi_send(0x90, n, vel);
+            midi_send(0x90u | midi_och(), n, vel);
         } else if (smk_ext_note[kk]) {
             n = smk_ext_note[kk] - 1u;
             smk_ext_note[kk] = 0;
             in_set(n, pedal ? S_PED : 0u, S_KEY);
-            midi_send(0x80, n, 0);
+            midi_send(0x80u | midi_och(), n, 0);
         }
     }
 }

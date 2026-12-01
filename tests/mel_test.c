@@ -4,6 +4,7 @@
  *     the bit, and its loop comes back to its start's state: the firmware's decoders are tools/gen_tapes.py's
  *     encoders' inverse (block ADPCM 4 and 6 bit, IMA);
  *   - the settings: what older versions saved loads as it was meant (13..15: six sounds, the SAX's place out);
+ *   - the vibraphone: a key played again under the pedal strikes as loud as the first;
  *   - the output: everything at full tilt (chords, DRIVE, ECHO, REVERB, the MASTER up) never wraps past full scale.
  * Built with the app itself (mel.c + tests/host.c), its main renamed. */
 #include <math.h>
@@ -124,10 +125,48 @@ static void output_check(void)
            20.0 * log10((double)hi / (double)full));
 }
 
+static int32_t peak_for(uint32_t nblk)         /* the output's peak over nblk blocks */
+{
+    static int32_t blk[2u * HALF_FRAMES];
+    uint32_t i, k;
+    int32_t hi = 0;
+    for (k = 0; k < nblk; k++) {
+        memset(blk, 0, sizeof blk);
+        app_audio(blk, HALF_FRAMES);
+        for (i = 0; i < 2u * HALF_FRAMES; i++)
+            if ((blk[i] < 0 ? -blk[i] : blk[i]) > hi) hi = blk[i] < 0 ? -blk[i] : blk[i];
+    }
+    return hi;
+}
+static void vibes_check(void)                   /* the vibraphone under the pedal: a key played again strikes anew, as
+                                                 * loud as the first (it went on where its tape had died away to, each
+                                                 * note quieter: players' reports, 2026-11) */
+{
+    int32_t first, last = 0;
+    uint32_t k;
+    app_init();
+    for (k = 0; k < NP; k++)                    /* (the defaults: not what settings_check left saved) */
+        set.p[k] = PINFO[k][2];
+    set.p[P_SOUND] = 3; apply();                /* D VIBES, no layer */
+    pedal_set(1);
+    for (k = 0; k < 5u; k++) {
+        src_set(60, S_KEY, 0);
+        last = peak_for(25);                    /* (~0.15 s: the strike) */
+        src_set(60, S_PED, S_KEY);             /* (let go under the pedal: it holds) */
+        (void)peak_for(150);                    /* (~0.9 s ringing under the pedal) */
+        if (!k) first = last;
+    }
+    pedal_set(0);
+    (void)peak_for(700);                        /* (~4 s: let it all die away) */
+    CHECK(last * 10 >= first * 8, "vibes: the 5th strike under the pedal at %d%% of the first", (int)(last * 100 / first));
+    printf("vibes: the 5th strike under the pedal at %d%% of the first\n", (int)(last * 100 / first));
+}
+
 int main(void)
 {
     tapes_check();
     settings_check();
+    vibes_check();
     output_check();
     printf(fails ? "MEL TESTS FAILED (%d)\n" : "mel tests passed\n", fails);
     return fails != 0;

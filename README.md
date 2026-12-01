@@ -20,6 +20,8 @@ A FLUTE, B CHOIR, C CELLO, D VIBES: Mellotron M400S tapes. E PIANO: the Salamand
 
 ## Next (in develop, not released yet)
 
+- VIBES: struck anew at every press, like the piano. Played again under the sustain pedal or a long RELEASE, its notes came back quieter and quieter, without their attack (the tape went on where it had died away to).
+- SETUP > MIDI (GLO a third time): CHANNEL, OMNI or 1-16. MIDI in listens only to that channel; the keys go out on it (OMNI: channel 1). The page lights the channels it hears and marks the ones messages arrive on. OMNI, as before, until you change it.
 - PIANO: six keys of the Salamander Grand, rendered by genkigenki's Erik37 engine, in 6-bit ADPCM: no hiss under the notes. It is E now.
 - Less hiss: the sound keeps 4 more bits from the voices to the DAC (through LOFI, ECHO, REVERB and the limiter). The hiss at the end of the notes, under LOFI with HISS at 0, and from the reverb is gone. USB audio stays 16-bit.
 - FLUTE: 1.0's tapes, now through the same low-pass as the other tapes: the fizz above 5.5 kHz is gone (blind test: any low-pass won over none).

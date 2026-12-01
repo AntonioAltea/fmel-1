@@ -1,0 +1,15 @@
+# SETUP > MIDI: CHANNEL 2 (GLO three times, KNOB 1 two detents); a note on channel 1 is not heard, on 2 it is;
+# the MIDI page marks where they came
+100 btn 7
+200 btn 7
+300 btn 7
+400 enc 2 2
+600 midi 0x90 60 100
+650 shot
+1400 midi 0x80 60 0
+2600 midi 0x91 64 100
+2650 shot
+3400 midi 0x81 64 0
+4200 keys 1
+4400 keys 0
+4800 end

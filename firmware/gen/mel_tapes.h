@@ -8,7 +8,7 @@
 static const char *const MEL_SET_NAME[MEL_NSETS] = {"FLUTE", "CHOIR", "CELLO", "VIBES", "PIANO"};
 static const uint8_t MEL_SET_Z0[MEL_NSETS] = {0, 12, 24, 33, 38};
 static const uint8_t MEL_SET_NZ[MEL_NSETS] = {12, 12, 9, 5, 6};
-static const uint8_t MEL_SET_STRUCK[MEL_NSETS] = {0, 0, 0, 0, 1};
+static const uint8_t MEL_SET_STRUCK[MEL_NSETS] = {0, 0, 0, 1, 1};
 static const uint8_t MEL_SET_UPCUT[MEL_NSETS] = {0, 0, 0, 0, 0};   /* well above a root: its band's low-pass */
 static const int8_t MEL_SET_PLAY[MEL_NSETS][4] = {   /* its own PLAY to start from: TONE PITCH ATTACK RELEASE */
     {72, 0, 4, 18}, {72, 0, 4, 18}, {72, 0, 4, 18}, {72, 0, 4, 18}, {100, 0, 0, 31}};
