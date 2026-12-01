@@ -614,7 +614,10 @@ static void stage_midi(void)                    /* MIDI: the 16 channels, those 
 static void stage_arp(void)                     /* ARP: the mode, the arpeggio (the note sounding lit) */
 {
     uint32_t i, n = arp_n, lo = 127;
+    char s[12];
     tx_c(120, 4, &F24, ARP_MODE[PV(P_AMODE)], arp_on ? C_INK : C_INK2);
+    put(put_int(s, PV(P_BPM), 0), " BPM");      /* (the tempo: ALGORITHM, anywhere) */
+    tx(232 - tw(&F16, s), 8, &F16, s, C_INK2);
     if (!n) {
         if (!arp_on) tx_c(120, 66, &F20, "OFF", C_INK2);
         return;
@@ -654,7 +657,9 @@ static void stage_seq(void)                     /* SEQ: the 16 steps, the one pl
             cv_rect(x + 12, y - 2, 3, 1, C_INK2);
     }
     put(s, seq_rec ? (seq_play ? "PLAYING  REC" : "STEP REC") : seq_play ? "PLAYING" : "STOPPED");
-    tx_c(120, 88, &F20, s, seq_rec ? C_RED : C_INK2);
+    tx(8, 88, &F20, s, seq_rec ? C_RED : C_INK2);
+    put(put_int(s, PV(P_BPM), 0), " BPM");      /* (the tempo: ALGORITHM, anywhere) */
+    tx(232 - tw(&F20, s), 88, &F20, s, C_INK2);
 }
 
 /* ---- the picture as an old tape plays it: scanlines; the wow sways it, a dropout tears a band, AGE is grain */
@@ -736,7 +741,7 @@ static void ui_motion(void)                     /* the cassette's tape runs with
 static void draw_stage(void)
 {
     static void (*const STAGE[NPG])(void) = {stage_play, stage_layer, stage_tape, stage_wear, stage_vib, stage_echo, stage_verb,
-                                             stage_eq, stage_setup, stage_sounds, stage_midi, stage_arp,
+                                             stage_setup, stage_eq, stage_sounds, stage_midi, stage_arp,
                                              stage_seq};
     cv_begin(240, STAGE_H, C_BODY);
     cv_oy = (STAGE_H - 108) / 2;

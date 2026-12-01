@@ -10,19 +10,21 @@
  *                  HOME again: the next sound
  *   SEL    LAYER   a second sound on the same tape's other track: SOUND (OFF A B C D E), MIX (between the two), OCTAVE,
  *                  DETUNE; on its page SEL again turns the SOUND (lit: a layer sounds)
- *   LFO    LOFI    TAPE: WOW, FLUTTER, DRIVE (into the tape: saturation), HISS  -  WEAR: AGE (a copy of a copy:
- *                  the band narrows, and the copying deck adds its flutter, drive), DROPOUT, DRIFT, CRUSH
- *   FX     FX      VIBRATO: RATE DEPTH TONE MIX - ECHO: TIME REPEATS TONE MIX - REVERB: SIZE TONE PRE MIX
+ *   LFO    LOFI    TAPE (the motor): WOW, FLUTTER, DRIFT, DROPOUT  -  WEAR (the sound): DRIVE (into the tape:
+ *                  saturation), AGE (a copy of a copy: the band narrows, and the copying deck adds its flutter,
+ *                  drive), HISS, CRUSH
+ *   FX     FX      VIBRATO: RATE DEPTH TONE MIX - ECHO: TIME REPEATS TONE MIX - REVERB: SIZE TYPE TONE MIX (KNOB 3
+ *                  always TONE, KNOB 4 always MIX)
  *          held    LFO held 0.6 s: LOFI out / in; FX held: FX out / in (each on its own; the EQ stays; lit: in, dark: out)
- *   EDIT   EQ      SPEAKER: Felucca's SPEAKER EQ, FLAT, LOWCUT, BASS+, and HIGHCUT; held 0.6 s: FLAT (again, soon: as it was)
- *   GLO    SETUP   TEMPO (ARP, SEQ), TUNE (fine: to play along with others), LENGTH (a note: as long as held / 8 s,
- *                  as on the M400), SCREEN (the old-tape look / clean), COLOUR; the SMK-37: VELOCITY (how much
- *                  how hard you play changes the level; 0: none)
+ *   EDIT           free (for later: chords, scales)
+ *   GLO    SETUP   LENGTH (a note: as long as held / 8 s, as on the M400), SCREEN (the old-tape look / clean),
+ *                  COLOUR; the SMK-37: VELOCITY (how much how hard you play changes the level; 0: none)
+ *          EQ      GLO again: SPEAKER: Felucca's SPEAKER EQ, FLAT, LOWCUT, BASS+, and HIGHCUT
  *          SOUNDS  GLO again: PLAY OWN (each sound its own PLAY) / SHARED (one for all); every sound's PLAY, a table
  *          MIDI    GLO again: CHANNEL, OMNI or 1..16: the one heard (the keys sent out on it; OMNI: 1); the 16
  *                  channels, those heard lit, where messages come marked
- *   ARP    ARP     on / off and its page: MODE, RATE, OCTAVES, GATE
- *   SEQ    SEQ     16 steps of up to 4 notes: LENGTH, GATE, STEP, SWING; PLAY start / stop, REC record
+ *   ARP    ARP     on / off and its page: MODE, RATE, OCTAVES, GATE (the tempo shown)
+ *   SEQ    SEQ     16 steps of up to 4 notes: STEP, LENGTH, SWING, GATE (the tempo shown); PLAY start / stop, REC record
  *                  (step recording: SEL is a rest, with keys held a tie; playing: a key held on ties, SEL held
  *                  erases); REC held 1 s clears the pattern
  *   PRESETS the sound: A FLUTE, B CHOIR, C CELLO, D VIBES, E PIANO (a track selector: it stops at A and E; HOME goes
@@ -612,12 +614,12 @@ enum {
     P_SOUND, P_OCT,
     P_TONE, P_PITCH, P_ATK, P_REL,              /* PLAY */
     P_BSND, P_BMIX, P_BOCT, P_BDET,             /*       LAYER */
-    P_WOW, P_FLUT, P_SAT, P_HISS,               /* LOFI: TAPE */
-    P_AGE, P_DROP, P_DRIFT, P_CRUSH,            /*       WEAR */
+    P_WOW, P_FLUT, P_SAT, P_HISS,               /* LOFI (their pages: CTL; stored in this order) */
+    P_AGE, P_DROP, P_DRIFT, P_CRUSH,
     P_VRATE, P_VDEPTH, P_VTONE, P_VMIX,         /* FX: VIBRATO */
     P_ETIME, P_EFB, P_ETONE, P_EMIX,            /*     ECHO */
     P_RSIZE, P_RTONE, P_RTYPE, P_RMIX,          /*     REVERB */
-    P_SPK, P_VEL, P_MCH, P_RSV3,                /* EQ (the three after it: the old EQ's places; VELOCITY, SETUP's on
+    P_SPK, P_VEL, P_MCH, P_RSV3,                /* SETUP's EQ (the three after it: the old EQ's places; VELOCITY, SETUP's on
                                                  * the SMK-37, in the first; MIDI's CHANNEL in the second, 0 in
                                                  * every older setting: OMNI, as it was) */
     P_BPM, P_TUNE, P_LEN, P_LOOK,               /* SETUP */
@@ -773,15 +775,15 @@ static char *put_int(char *p, int32_t v, int sign)
 }
 
 /* ---- the pages: a button is a section (a group of pages); its knobs, what they show */
-enum { PG_PLAY, PG_LAYER, PG_TAPE, PG_WEAR, PG_VIB, PG_ECHO, PG_VERB, PG_EQ, PG_SETUP, PG_SOUNDS, PG_MIDI, PG_ARP, PG_SEQ,
+enum { PG_PLAY, PG_LAYER, PG_TAPE, PG_WEAR, PG_VIB, PG_ECHO, PG_VERB, PG_SETUP, PG_EQ, PG_SOUNDS, PG_MIDI, PG_ARP, PG_SEQ,
        NPG };
-enum { G_PLAY, G_LAYER, G_LOFI, G_FX, G_EQ, G_SETUP, G_ARP, G_SEQ, NG };
-static const uint8_t PG_GROUP[NPG] = {G_PLAY, G_LAYER, G_LOFI, G_LOFI, G_FX, G_FX, G_FX, G_EQ, G_SETUP, G_SETUP, G_SETUP, G_ARP,
-                                      G_SEQ};
-static const uint8_t G_FIRST[NG] = {PG_PLAY, PG_LAYER, PG_TAPE, PG_VIB, PG_EQ, PG_SETUP, PG_ARP, PG_SEQ};
-static const uint8_t G_COUNT[NG] = {1, 1, 2, 3, 1, 3, 1, 1};
-static const char *const G_NAME[NG] = {"PLAY", "LAYER", "LOFI", "FX", "EQ", "SETUP", "ARP", "SEQ"};
-static const char *const PG_NAME[NPG] = {"PLAY", "LAYER", "TAPE", "WEAR", "VIBRATO", "ECHO", "REVERB", "EQ", "SETUP",
+enum { G_PLAY, G_LAYER, G_LOFI, G_FX, G_SETUP, G_ARP, G_SEQ, NG };   /* (EDIT: free, for later; the EQ is SETUP's) */
+static const uint8_t PG_GROUP[NPG] = {G_PLAY, G_LAYER, G_LOFI, G_LOFI, G_FX, G_FX, G_FX, G_SETUP, G_SETUP, G_SETUP, G_SETUP,
+                                      G_ARP, G_SEQ};
+static const uint8_t G_FIRST[NG] = {PG_PLAY, PG_LAYER, PG_TAPE, PG_VIB, PG_SETUP, PG_ARP, PG_SEQ};
+static const uint8_t G_COUNT[NG] = {1, 1, 2, 3, 4, 1, 1};
+static const char *const G_NAME[NG] = {"PLAY", "LAYER", "LOFI", "FX", "SETUP", "ARP", "SEQ"};
+static const char *const PG_NAME[NPG] = {"PLAY", "LAYER", "TAPE", "WEAR", "VIBRATO", "ECHO", "REVERB", "SETUP", "EQ",
                                          "SOUNDS", "MIDI", "ARP", "SEQ"};
 enum { F_NUM, F_ST, F_DB, F_CT, F_PCT, F_EMS, F_VHZ, F_X, F_STEP, F_BPM, F_SND, F_OCT, F_ENUM };
 typedef struct {
@@ -801,23 +803,23 @@ static const char *const ARP_RATE[6] = {"1/4", "1/8", "1/8T", "1/16", "1/16T", "
 static const ctl_t CTL[NPG][4] = {
     {{P_TONE, F_NUM, "TONE", 0}, {P_PITCH, F_ST, "PITCH", 0}, {P_ATK, F_NUM, "ATTACK", 0}, {P_REL, F_NUM, "RELEASE", 0}},
     {{P_BSND, F_SND, "SOUND", 0}, {P_BMIX, F_PCT, "MIX", 0}, {P_BOCT, F_OCT, "OCTAVE", 0}, {P_BDET, F_CT, "DETUNE", 0}},
-    {{P_WOW, F_NUM, "WOW", 0}, {P_FLUT, F_NUM, "FLUTTER", 0}, {P_SAT, F_NUM, "DRIVE", 0}, {P_HISS, F_NUM, "HISS", 0}},
-    {{P_AGE, F_NUM, "AGE", 0}, {P_DROP, F_NUM, "DROPOUT", 0}, {P_DRIFT, F_NUM, "DRIFT", 0}, {P_CRUSH, F_NUM, "CRUSH", 0}},
+    {{P_WOW, F_NUM, "WOW", 0}, {P_FLUT, F_NUM, "FLUTTER", 0}, {P_DRIFT, F_NUM, "DRIFT", 0}, {P_DROP, F_NUM, "DROPOUT", 0}},
+    {{P_SAT, F_NUM, "DRIVE", 0}, {P_AGE, F_NUM, "AGE", 0}, {P_HISS, F_NUM, "HISS", 0}, {P_CRUSH, F_NUM, "CRUSH", 0}},
     {{P_VRATE, F_VHZ, "RATE", 0}, {P_VDEPTH, F_NUM, "DEPTH", 0}, {P_VTONE, F_NUM, "TONE", 0}, {P_VMIX, F_PCT, "MIX", 0}},
     {{P_ETIME, F_EMS, "TIME", 0}, {P_EFB, F_NUM, "REPEATS", 0}, {P_ETONE, F_NUM, "TONE", 0}, {P_EMIX, F_PCT, "MIX", 0}},
-    {{P_RSIZE, F_NUM, "SIZE", 0}, {P_RTONE, F_NUM, "TONE", 0}, {P_RTYPE, F_ENUM, "TYPE", N_RTYPE}, {P_RMIX, F_PCT, "MIX", 0}},
-    {{P_SPK, F_ENUM, "SPEAKER", N_SPK}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}},
+    {{P_RSIZE, F_NUM, "SIZE", 0}, {P_RTYPE, F_ENUM, "TYPE", N_RTYPE}, {P_RTONE, F_NUM, "TONE", 0}, {P_RMIX, F_PCT, "MIX", 0}},
     {{P_LEN, F_ENUM, "LENGTH", N_LEN}, {P_LOOK, F_ENUM, "SCREEN", N_LOOK}, {P_COLOR, F_ENUM, "COLOUR", N_COLOR},
 #if BOARD_SMK37
      {P_VEL, F_PCT, "VELOCITY", 0}},
 #else
      {0, 0, 0, 0}},
 #endif
+    {{P_SPK, F_ENUM, "SPEAKER", N_SPK}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}},
     {{P_PMODE, F_ENUM, "PLAY", N_PMODE}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}},
     {{P_MCH, F_ENUM, "CHANNEL", N_MCH}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}},
     {{P_AMODE, F_ENUM, "MODE", ARP_MODE}, {P_ARATE, F_ENUM, "RATE", ARP_RATE}, {P_AOCT, F_X, "OCTAVES", 0},
      {P_AGATE, F_PCT, "GATE", 0}},
-    {{P_SLEN, F_NUM, "LENGTH", 0}, {P_SGATE, F_PCT, "GATE", 0}, {P_STEP, F_STEP, "STEP", 0}, {P_SWING, F_PCT, "SWING", 0}},
+    {{P_STEP, F_STEP, "STEP", 0}, {P_SLEN, F_NUM, "LENGTH", 0}, {P_SWING, F_PCT, "SWING", 0}, {P_SGATE, F_PCT, "GATE", 0}},
 };
 static void fmt_val(const ctl_t *c, int32_t v, char *s)   /* a parameter as the plate shows it */
 {
@@ -1106,12 +1108,10 @@ static void pend(uint32_t btn, uint32_t t0, uint32_t fired, uint32_t len, const 
         pend_len = len;
     }
 }
-/* EQ FLAT and PATTERN CLEARED can be undone: the same hold again within UNDO_MS, while what they left is untouched */
+/* PATTERN CLEARED can be undone: the same hold again within UNDO_MS, while what it left is untouched */
 #define UNDO_MS 5000u
-static int16_t eq_undo;
 static uint8_t pat_undo[16][4];
-static uint32_t t_eq_undo, t_pat_undo, cur_undo;
-static int eq_undoable(void) { return !PV(P_SPK) && t_eq_undo && fm1_ms - t_eq_undo < UNDO_MS; }
+static uint32_t t_pat_undo, cur_undo;
 static int pat_undoable(void)
 {
     uint32_t k;
@@ -1154,7 +1154,7 @@ static void hold_switch(void)                   /* HOLD on: what the keys (and M
 static void buttons(void)
 {
     uint32_t rel, b = fm1_input_edges(&rel);    /* pressed / released since the last call */
-    static uint32_t t_rec, rec_long, t_fx, fx_long, t_lfo, lfo_long, t_edit, edit_long, t_env, env_long;
+    static uint32_t t_rec, rec_long, t_fx, fx_long, t_lfo, lfo_long, t_env, env_long;
     const char *was = pend_what;
     pend_what = 0;
 #if BOARD_SMK37
@@ -1200,22 +1200,6 @@ static void buttons(void)
         redraw |= 3u;
     }
     if (rel & (1u << BTN_FX) && !fx_long) go_group(G_FX);
-    if (b & (1u << BTN_EDIT)) { t_edit = fm1_ms; edit_long = 0; }   /* EDIT the same; held, the EQ FLAT */
-    if (fm1_in.buttons & (1u << BTN_EDIT) && !edit_long && fm1_ms - t_edit > 600u) {
-        edit_long = 1;
-        if (eq_undoable()) {                    /* (again, soon: as it was) */
-            set_param(P_SPK, eq_undo);
-            t_eq_undo = 0;
-            say("EQ BACK");
-        } else {
-            eq_undo = (int16_t)PV(P_SPK);
-            t_eq_undo = set_param(P_SPK, 0) ? (fm1_ms ? fm1_ms : 1u) : 0u;
-            say("EQ FLAT");
-        }
-        changed(99);
-        redraw |= 8u;
-    }
-    if (rel & (1u << BTN_EDIT) && !edit_long) go_group(G_EQ);
     if (b & (1u << BTN_GLO)) go_group(G_SETUP);
     if (b & (1u << BTN_SEQ)) go_group(G_SEQ);
     if (b & (1u << BTN_ARP)) {                  /* to the ARP page; there, ARP on / off */
@@ -1298,7 +1282,6 @@ static void buttons(void)
     }
     pend(BTN_LFO, t_lfo, lfo_long, 600u, by_lofi ? "LOFI IN" : "LOFI OUT");
     pend(BTN_FX, t_fx, fx_long, 600u, by_fx ? "FX IN" : "FX OUT");
-    pend(BTN_EDIT, t_edit, edit_long, 600u, eq_undoable() ? "EQ BACK" : "EQ FLAT");
     pend(BTN_ENV, t_env, env_long, 600u, set.half ? "FULL SPEED" : "HALF SPEED");
     pend(BTN_REC, t_rec, rec_long, 1000u, pat_undoable() ? "PATTERN BACK" : "CLEAR PATTERN");
     if (pend_what != was) redraw |= 1u;
@@ -1456,7 +1439,7 @@ static void app_loop(void)
     fm1_led_key(BTN_HOME, PG_GROUP[page] == G_PLAY);       /* the section you are in */
     fm1_led_key(BTN_LFO, PG_GROUP[page] == G_LOFI ? (fm1_ms >> 8) & 1u : !by_lofi);   /* lit: in, dark: out, */
     fm1_led_key(BTN_FX, PG_GROUP[page] == G_FX ? (fm1_ms >> 8) & 1u : !by_fx);           /* blinking: its section */
-    fm1_led_key(BTN_EDIT, PG_GROUP[page] == G_EQ);
+    fm1_led_key(BTN_EDIT, 0);                   /* (EDIT: free, for later) */
     fm1_led_key(BTN_GLO, PG_GROUP[page] == G_SETUP);
     fm1_led_key(BTN_SEQ, PG_GROUP[page] == G_SEQ);
     fm1_led_key(BTN_SAVE, dirty);

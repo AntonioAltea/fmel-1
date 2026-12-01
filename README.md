@@ -21,7 +21,7 @@ A FLUTE, B CHOIR, C CELLO, D VIBES: Mellotron M400S tapes. E PIANO: the Salamand
 ## Next (in develop, not released yet)
 
 - VIBES: struck anew at every press, like the piano. Played again under the sustain pedal or a long RELEASE, its notes came back quieter and quieter, without their attack (the tape went on where it had died away to).
-- SETUP > MIDI (GLO a third time): CHANNEL, OMNI or 1-16. MIDI in listens only to that channel; the keys go out on it (OMNI: channel 1). The page lights the channels it hears and marks the ones messages arrive on. OMNI, as before, until you change it.
+- SETUP > MIDI (GLO a fourth time): CHANNEL, OMNI or 1-16. MIDI in listens only to that channel; the keys go out on it (OMNI: channel 1). The page lights the channels it hears and marks the ones messages arrive on. OMNI, as before, until you change it.
 - PIANO: six keys of the Salamander Grand, rendered by genkigenki's Erik37 engine, in 6-bit ADPCM: no hiss under the notes. It is E now.
 - Less hiss: the sound keeps 4 more bits from the voices to the DAC (through LOFI, ECHO, REVERB and the limiter). The hiss at the end of the notes, under LOFI with HISS at 0, and from the reverb is gone. USB audio stays 16-bit.
 - FLUTE: 1.0's tapes, now through the same low-pass as the other tapes: the fizz above 5.5 kHz is gone (blind test: any low-pass won over none).
@@ -33,6 +33,9 @@ A FLUTE, B CHOIR, C CELLO, D VIBES: Mellotron M400S tapes. E PIANO: the Salamand
 - SAX: out, to make room for the piano. Saved settings follow: a saved SAX comes back as FLUTE, a SAX layer as none.
 - SMK-37: pads 1-5 are the sounds, 9-13 their layers; 6 and 14 do nothing.
 - SEQ: notes held over several steps (ties). Step recording: hold the key(s) and press SEL, once a step to add (SEL alone is still a rest). Recording while playing: a key held into the next steps ties on into them. A tied note is struck once and holds over GATE; on the screen, a line back to the step before. (An older FMEL-1 reads a tie as a rest.)
+- EQ moved to SETUP: GLO's second page (SETUP, EQ, SOUNDS, MIDI). EDIT is free for now (EDIT held no longer sets the EQ FLAT).
+- Knobs in a steadier order. REVERB: SIZE, TYPE, TONE, MIX (KNOB 3 is TONE and KNOB 4 is MIX on every FX page). SEQ: STEP, LENGTH, SWING, GATE (GATE last, as on ARP). LOFI: TAPE is the motor (WOW, FLUTTER, DRIFT, DROPOUT), WEAR the sound (DRIVE, AGE, HISS, CRUSH).
+- ARP and SEQ show the tempo.
 - SEQ: erase while it plays. With REC on, hold SEL: every step it passes is emptied. Stopped, as before: STEP to the step, SEL makes it a rest.
 
 ## New in 1.3

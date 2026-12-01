@@ -45,7 +45,7 @@ Every control on the surface does one thing, always. A light means something is 
 | FADER BANK | UNDO: the last knob or pad change back; again: redone (lit while there is one) |
 | Pitch wheel / mod wheel | the motor (+-2 semitones) / the vibrato's DEPTH, from the page's value (down) to 100% (up), and its MIX to fully wet |
 | PEDAL jack | sustain (either kind of pedal) |
-| PATCH, SCALE, NOTE REPEAT, FX, PARA, GLOBE, CHORD, ARP, SEQ, SEQ PLAY, SEQ REC, BT, OCTAVE- / + | the FM-1's HOME, SEL, LFO, FX, EDIT, GLO, ENV, ARP, SEQ, PLAY, REC, SAVE, OCT- / + |
+| PATCH, SCALE, NOTE REPEAT, FX, PARA, GLOBE, CHORD, ARP, SEQ, SEQ PLAY, SEQ REC, BT, OCTAVE- / + | the FM-1's HOME, SEL, LFO, FX, EDIT (free for now), GLO, ENV, ARP, SEQ, PLAY, REC, SAVE, OCT- / + |
 | KNOB BANK held at power-on | the panel check |
 | OCTAVE- held at power-on | the USB rescue |
 | OCTAVE- and OCTAVE+ held 5 s | restart into the USB rescue |
