@@ -344,8 +344,13 @@ static void draw_header(int sounding)
             tx(26, 4, &F16, msg, C_RED);
     } else {
         xe = tx(26, 2, &F20, G_NAME[g], C_INK);
-        if (G_COUNT[g] > 1u) {                  /* the page, and where it is among the section's */
-            xe = tx(xe + 8, 5, &F16, PG_NAME[page], C_INK2) + 5;
+        if (G_COUNT[g] > 1u) {                  /* the page, and where it is among the section's; room for its
+                                                 * longest page's name, so the lamps stay as they are page to page */
+            int32_t wn = 0;
+            for (k = 0; k < G_COUNT[g]; k++)
+                if (tw(&F16, PG_NAME[G_FIRST[g] + k]) > wn) wn = tw(&F16, PG_NAME[G_FIRST[g] + k]);
+            tx(xe + 8, 5, &F16, PG_NAME[page], C_INK2);
+            xe += 8 + wn + 5;
             for (k = 0; k < G_COUNT[g]; k++)
                 disc(xe + (int32_t)k * 7, 12, 2, G_FIRST[g] + k == page ? C_LAMP : C_BODY2);
             xe += (int32_t)G_COUNT[g] * 7;
