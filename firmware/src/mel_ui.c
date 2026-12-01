@@ -343,14 +343,23 @@ static void draw_header(int sounding)
         else
             tx(26, 4, &F16, msg, C_RED);
     } else {
+        static const char *const LN[7] = {"REC", "SEQ", "ARP", "HOLD", "HALF", "FX", "LOFI"};
+        int on[7], need = 0;
+        on[0] = seq_rec; on[1] = seq_play; on[2] = arp_on; on[3] = hold; on[4] = set.half; on[5] = !by_fx; on[6] = !by_lofi;
+        for (k = 0; k < 7u; k++)
+            if (on[k]) need += tw(&F16, LN[k]) + 9;
         xe = tx(26, 2, &F20, G_NAME[g], C_INK);
         if (G_COUNT[g] > 1u) {                  /* the page, and where it is among the section's; room for its
-                                                 * longest page's name, so the lamps stay as they are page to page */
+                                                 * longest page's name, so the lamps stay as they are page to page;
+                                                 * the lamps lit not fitting beside it: the dots alone */
             int32_t wn = 0;
             for (k = 0; k < G_COUNT[g]; k++)
                 if (tw(&F16, PG_NAME[G_FIRST[g] + k]) > wn) wn = tw(&F16, PG_NAME[G_FIRST[g] + k]);
-            tx(xe + 8, 5, &F16, PG_NAME[page], C_INK2);
-            xe += 8 + wn + 5;
+            if (xe + 8 + wn + 5 + (int32_t)G_COUNT[g] * 7 + 4 + need <= x) {
+                tx(xe + 8, 5, &F16, PG_NAME[page], C_INK2);
+                xe += 8 + wn + 5;
+            } else
+                xe += 8;
             for (k = 0; k < G_COUNT[g]; k++)
                 disc(xe + (int32_t)k * 7, 12, 2, G_FIRST[g] + k == page ? C_LAMP : C_BODY2);
             xe += (int32_t)G_COUNT[g] * 7;
