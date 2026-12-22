@@ -5,7 +5,7 @@
  * per millisecond, its audio ISR every 256 frames, as on the FM-1. The page sends the panel (keys, buttons,
  * encoders, MASTER, MIDI) and reads back the screen, the LEDs and the saved settings.
  * The idea (the device clock driven by the audio the worklet asks for) is X0X's / Felucca's / FoMni's
- * web/emu (GPL-3.0). Not here: USB, the updater, the flash (but for the settings, kept by the page).
+ * web/emu (GPL-3.0). Not here: USB, the updater, the flash (but for the settings and the presets, kept by the page).
  * With BOARD_SMK37 it is a fake SMK-37 (smk37.html): the 37 keys with velocity, the pads, faders, wheels and pedal.
  *   web/emu/build.sh  ->  build/emu/{mel.wasm, mel-smk37.wasm, index.html, smk37.html, worklet.js} */
 #include <stdint.h>
@@ -117,6 +117,27 @@ static int settings_save(const void *p, uint32_t n)
     memcpy(web_set, p, n);
     web_set_len = (int32_t)n;
     web_set_writes++;
+    return 0;
+}
+
+/* the blobs (the presets), kept by the page too: each one's length first (2 bytes, 0: none) */
+#define NBLOB 8u
+#define WEB_BLOB 256u
+static uint8_t web_blob[NBLOB][WEB_BLOB];
+static uint32_t web_blob_n;
+static int blob_load(uint32_t i, void *p, uint32_t n)
+{
+    if (i >= NBLOB || n > WEB_BLOB - 2u || (uint32_t)(web_blob[i][0] | web_blob[i][1] << 8) != n) return -1;
+    memcpy(p, web_blob[i] + 2, n);
+    return 0;
+}
+static int blob_save(uint32_t i, const void *p, uint32_t n)
+{
+    if (i >= NBLOB || n > WEB_BLOB - 2u) return -1;
+    web_blob[i][0] = (uint8_t)n;
+    web_blob[i][1] = (uint8_t)(n >> 8);
+    memcpy(web_blob[i] + 2, p, n);
+    web_blob_n++;
     return 0;
 }
 
@@ -244,5 +265,8 @@ EXPORT uint8_t *web_settings(void) { return web_set; }
 EXPORT int32_t web_settings_len(void) { return web_set_len; }
 EXPORT void web_settings_set_len(int32_t n) { web_set_len = n < 0 || n > 256 ? -1 : n; }
 EXPORT uint32_t web_settings_writes(void) { return web_set_writes; }
+EXPORT uint8_t *web_blobs(void) { return &web_blob[0][0]; }
+EXPORT uint32_t web_blobs_len(void) { return sizeof web_blob; }
+EXPORT uint32_t web_blobs_writes(void) { return web_blob_n; }
 EXPORT uint32_t web_now_ms(void) { return fm1_ms; }
 EXPORT uint32_t web_sample_rate(void) { return FS; }

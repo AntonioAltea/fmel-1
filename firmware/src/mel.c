@@ -32,7 +32,9 @@
  *   ENV    HOLD    the notes stay after you let go; the next chord replaces them
  *          held    ENV held 0.6 s: HALF SPEED on / off (as the M4000D's switch): the motor at half speed, the tapes an
  *                  octave down and twice as long, its wow and flutter slower; it slows down and speeds up in ~0.4 s
- *   OCT- OCT+   SAVE (it also saves itself)
+ *   SAVE   PRESETS eight squares, two rows of four: KNOB 1 the SLOT, SEL held 0.6 s loads it, SAVE held saves the sound there;
+ *                  SAVE again: back to the page before (the settings save themselves)
+ *   OCT- OCT+
  *   USB-MIDI notes in (SETUP > MIDI's CHANNEL), sustain pedal, mod wheel = the vibrato's DEPTH, pitch bend = the motor (+-2 semitones)
  *   SMK-37 (BOARD_SMK37, SMK37.md): the 37 keys with velocity, the pads, faders, wheels and pedal on top: mel_smk.h
  *
@@ -658,9 +660,9 @@ enum {
     P_VRATE, P_VDEPTH, P_VTONE, P_VMIX,         /* FX: VIBRATO */
     P_ETIME, P_EFB, P_ETONE, P_EMIX,            /*     ECHO */
     P_RSIZE, P_RTONE, P_RTYPE, P_RMIX,          /*     REVERB */
-    P_SPK, P_VEL, P_MCH, P_RSV3,                /* SETUP's EQ (the three after it: the old EQ's places; VELOCITY, SETUP's on
+    P_SPK, P_VEL, P_MCH, P_SLOT,                /* SETUP's EQ (the three after it: the old EQ's places; VELOCITY, SETUP's on
                                                  * the SMK-37, in the first; MIDI's CHANNEL in the second, 0 in
-                                                 * every older setting: OMNI, as it was) */
+                                                 * every older setting: OMNI, as it was; PRESETS' SLOT in the third) */
     P_BPM, P_TUNE, P_LEN, P_LOOK,               /* SETUP */
     P_AMODE, P_ARATE, P_AOCT, P_AGATE,          /* ARP */
     P_SLEN, P_SGATE, P_STEP, P_SWING,           /* SEQ */
@@ -677,7 +679,7 @@ static const int16_t PINFO[NP][4] = {           /* lo, hi, default, step */
     {0, 100, 80, 1}, {0, 100, 50, 1}, {0, 100, 70, 1}, {0, 100, 100, 1},   /* (VIBRATO: 5.5 Hz, on) */
     {0, 100, 38, 1}, {0, 100, 35, 1}, {0, 100, 45, 1}, {0, 100, 0, 1},
     {0, 100, 55, 1}, {0, 100, 45, 1}, {0, 1, 1, 1}, {0, 100, 34, 1},
-    {0, 3, 0, 1}, {0, 100, 50, 1}, {0, 16, 0, 1}, {0, 0, 0, 1},
+    {0, 3, 0, 1}, {0, 100, 50, 1}, {0, 16, 0, 1}, {0, 7, 0, 1},
     {40, 240, 90, 1}, {-50, 50, 0, 1}, {0, 1, 0, 1}, {0, 1, 1, 1},
     {0, 4, 0, 1}, {0, 5, 3, 1}, {1, 3, 1, 1}, {10, 100, 60, 5},
     {1, 16, 16, 1}, {10, 100, 80, 5}, {0, 15, 0, 1}, {0, 100, 0, 5},
@@ -735,6 +737,21 @@ static const uint16_t COLOR_PAL[6][3] = {      /* COLOUR: the screen's lamps, th
 static uint16_t c_pal[3];                       /* (the one chosen: mel_ui.c's C_LAMP, C_LAMPT, C_OXIDE2) */
 
 static uint8_t by_lofi, by_fx;                  /* LFO / FX held: LOFI / FX out (not saved: a power-on has them in) */
+
+/* ---- the presets: a sound kept, all that makes it (SOUND, OCTAVE, PLAY, LAYER, LOFI, FX, HALF SPEED, LOFI / FX out),
+ * not SETUP, the tempo, ARP or SEQ. A blob each (store.h): saving one never touches the others. All are read at
+ * power-on and kept in RAM, so loading one does not stop the sound */
+#define NPRE 8u                                 /* (NBLOB of them) */
+#define NPREP ((uint32_t)P_RMIX + 1u)           /* (the parameters of a sound come first in the list) */
+#define PRE_TAG 0x5250454Du                     /* "MEPR": MEL's (Dinghy's other forks keep blobs here too) */
+#define PRE_VER 1u                              /* (another list of sounds or parameters: another version) */
+typedef struct {
+    uint32_t tag;                               /* 0: an empty slot */
+    uint8_t ver, half, by_lofi, by_fx;
+    int16_t p[NPREP];
+} mel_pre_t;
+static mel_pre_t pre[NPRE];
+static uint8_t pre_dirty;                       /* bit k: slot k waits for silence to be written */
 static int32_t echo_ms(int32_t v) { return 60 + v * v * 940 / 10000; }   /* TIME: finer where it is short */
 static void apply(void)                         /* the parameters -> the sound */
 {
@@ -815,15 +832,15 @@ static char *put_int(char *p, int32_t v, int sign)
 
 /* ---- the pages: a button is a section (a group of pages); its knobs, what they show */
 enum { PG_PLAY, PG_LAYER, PG_TAPE, PG_WEAR, PG_VIB, PG_ECHO, PG_VERB, PG_SETUP, PG_EQ, PG_SOUNDS, PG_MIDI, PG_ARP, PG_SEQ,
-       NPG };
-enum { G_PLAY, G_LAYER, G_LOFI, G_FX, G_SETUP, G_ARP, G_SEQ, NG };   /* (EDIT: free, for later; the EQ is SETUP's) */
+       PG_PRE, NPG };
+enum { G_PLAY, G_LAYER, G_LOFI, G_FX, G_SETUP, G_ARP, G_SEQ, G_PRE, NG };   /* (EDIT: free, for later; the EQ is SETUP's) */
 static const uint8_t PG_GROUP[NPG] = {G_PLAY, G_LAYER, G_LOFI, G_LOFI, G_FX, G_FX, G_FX, G_SETUP, G_SETUP, G_SETUP, G_SETUP,
-                                      G_ARP, G_SEQ};
-static const uint8_t G_FIRST[NG] = {PG_PLAY, PG_LAYER, PG_TAPE, PG_VIB, PG_SETUP, PG_ARP, PG_SEQ};
-static const uint8_t G_COUNT[NG] = {1, 1, 2, 3, 4, 1, 1};
-static const char *const G_NAME[NG] = {"PLAY", "LAYER", "LOFI", "FX", "SETUP", "ARP", "SEQ"};
+                                      G_ARP, G_SEQ, G_PRE};
+static const uint8_t G_FIRST[NG] = {PG_PLAY, PG_LAYER, PG_TAPE, PG_VIB, PG_SETUP, PG_ARP, PG_SEQ, PG_PRE};
+static const uint8_t G_COUNT[NG] = {1, 1, 2, 3, 4, 1, 1, 1};
+static const char *const G_NAME[NG] = {"PLAY", "LAYER", "LOFI", "FX", "SETUP", "ARP", "SEQ", "PRESETS"};
 static const char *const PG_NAME[NPG] = {"PLAY", "LAYER", "TAPE", "WEAR", "VIBRATO", "ECHO", "REVERB", "SETUP", "EQ",
-                                         "SOUNDS", "MIDI", "ARP", "SEQ"};
+                                         "SOUNDS", "MIDI", "ARP", "SEQ", "PRESETS"};
 enum { F_NUM, F_ST, F_DB, F_CT, F_PCT, F_EMS, F_VHZ, F_X, F_STEP, F_BPM, F_SND, F_OCT, F_ENUM };
 typedef struct {
     uint8_t pid, fmt;
@@ -859,6 +876,7 @@ static const ctl_t CTL[NPG][4] = {
     {{P_AMODE, F_ENUM, "MODE", ARP_MODE}, {P_ARATE, F_ENUM, "RATE", ARP_RATE}, {P_AOCT, F_X, "OCTAVES", 0},
      {P_AGATE, F_PCT, "GATE", 0}},
     {{P_STEP, F_STEP, "STEP", 0}, {P_SLEN, F_NUM, "LENGTH", 0}, {P_SWING, F_PCT, "SWING", 0}, {P_SGATE, F_PCT, "GATE", 0}},
+    {{P_SLOT, F_STEP, "SLOT", 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}},
 };
 static void fmt_val(const ctl_t *c, int32_t v, char *s)   /* a parameter as the plate shows it */
 {
@@ -888,7 +906,7 @@ static void fmt_val(const ctl_t *c, int32_t v, char *s)   /* a parameter as the 
 static uint32_t page, redraw = 0xFFu;           /* redraw bits: 1 header, 2 stage, 4 tapes, 8 plate */
 static uint32_t midi_ch_t[16];                  /* when a message last came on each MIDI channel (0: never) */
 static uint32_t touched = 99;                   /* the knob turned last (0..3), lit a moment */
-static uint32_t t_change, dirty, save_req;
+static uint32_t t_change, dirty;
 static uint8_t hold, pedal, g_last[NG];
 static char msg[32];
 static uint32_t t_msg;
@@ -929,6 +947,25 @@ static void changed(uint32_t what)              /* a parameter changed: to the s
     }
 }
 
+static void pre_now(mel_pre_t *q)               /* the sound as it is now, as a preset */
+{
+    uint32_t k;
+    q->tag = PRE_TAG;
+    q->ver = PRE_VER;
+    q->half = set.half;
+    q->by_lofi = by_lofi;
+    q->by_fx = by_fx;
+    for (k = 0; k < NPREP; k++)
+        q->p[k] = set.p[k];
+}
+static int pre_is(const mel_pre_t *q)           /* is it what sounds now? */
+{
+    uint32_t k;
+    if (!q->tag || q->half != set.half || q->by_lofi != by_lofi || q->by_fx != by_fx) return 0;
+    for (k = 0; k < NPREP; k++)
+        if (q->p[k] != set.p[k]) return 0;
+    return 1;
+}
 #include "mel_seq.c"
 #include "mel_ui.c"
 
@@ -1100,11 +1137,24 @@ static void app_init(void)
         for (k = 0; k < NPLAY; k++)
             set.p[P_TONE + k] = set.play[PV(P_SOUND)][k];
     if (n && s.ver < 12u)                       /* (the old EQ's LOW was where SPEAKER is: FLAT) */
-        set.p[P_SPK] = set.p[P_MCH] = set.p[P_RSV3] = 0;
+        set.p[P_SPK] = set.p[P_MCH] = set.p[P_SLOT] = 0;
     if (n && s.ver < 14u)                       /* (VELOCITY: new) */
         set.p[P_VEL] = PINFO[P_VEL][2];
     set.p[P_STEP] = 0;
     set.p[P_TUNE] = 0;                          /* (TUNE is gone from SETUP: none left from before) */
+    for (k = 0; k < NPRE; k++) {                /* the presets (another version's, or not MEL's: an empty slot) */
+        uint32_t i;
+        if (blob_load(k, &pre[k], sizeof pre[k]) || pre[k].tag != PRE_TAG || pre[k].ver != PRE_VER) {
+            pre[k].tag = 0;
+            continue;
+        }
+        pre[k].half = pre[k].half == 1u;
+        pre[k].by_lofi = pre[k].by_lofi == 1u;
+        pre[k].by_fx = pre[k].by_fx == 1u;
+        for (i = 0; i < NPREP; i++)
+            if (pre[k].p[i] < PINFO[i][0] || pre[k].p[i] > PINFO[i][1])
+                pre[k].p[i] = PINFO[i][2];
+    }
     apply();
     for (k = 0; k < 27u; k++)
         held_note[k] = 255;
@@ -1197,10 +1247,42 @@ static void hold_switch(void)                   /* HOLD on: what the keys (and M
 #if BOARD_SMK37
 #include "mel_smk.h"
 #endif
+static void pre_say(const char *what, uint32_t k) /* "LOADED 3" */
+{
+    char s[24];
+    put_int(put(s, what), (int32_t)k + 1, 0);
+    say(s);
+}
+static void pre_load(uint32_t k)
+{
+    uint32_t i;
+    if (!pre[k].tag) { pre_say("EMPTY ", k); return; }
+    play_keep();                                /* (OWN: the sound left keeps its PLAY; the one loaded gets the preset's) */
+    for (i = 0; i < NPREP; i++)
+        set.p[i] = pre[k].p[i];
+    play_keep();
+    set.half = pre[k].half;
+    by_lofi = pre[k].by_lofi;
+    by_fx = pre[k].by_fx;
+#if BOARD_SMK37
+    undo_pid = -1;                              /* (UNDO: one knob's change; not of a sound that is gone) */
+#endif
+    changed(99);
+    redraw |= 0xFu;
+    pre_say("LOADED ", k);
+}
+static void pre_save(uint32_t k)                /* kept now; to the flash when silent (app_loop) */
+{
+    pre_now(&pre[k]);
+    pre_dirty |= (uint8_t)(1u << k);
+    redraw |= 11u;
+    if (!quiet()) say("SAVES WHEN SILENT");
+}
 static void buttons(void)
 {
     uint32_t rel, b = fm1_input_edges(&rel);    /* pressed / released since the last call */
-    static uint32_t t_rec, rec_long, t_fx, fx_long, t_lfo, lfo_long, t_env, env_long;
+    static uint32_t t_rec, rec_long, t_fx, fx_long, t_lfo, lfo_long, t_env, env_long, t_save, save_long, save_from, t_sel, sel_long = 1;
+    static char save_what[16], load_what[16];
     const char *was = pend_what;
     pend_what = 0;
 #if BOARD_SMK37
@@ -1284,7 +1366,11 @@ static void buttons(void)
         } else if (seq_rec && seq_play && page == PG_SEQ) {   /* REC while playing: held, the steps it passes erased */
             step_erase(seq_step);
             seq_release();
-        } else if (page == PG_LAYER) {          /* on LAYER: the next SOUND, OFF A B C D E */
+        } else if (page == PG_PRE)              /* on PRESETS: the slot's sound */
+        {                                       /* (held: a tap by mistake would lose the sound being made) */
+            if (pre[PV(P_SLOT)].tag) { t_sel = fm1_ms; sel_long = 0; }
+            else pre_say("EMPTY ", (uint32_t)PV(P_SLOT));
+        } else if (page == PG_LAYER) {            /* on LAYER: the next SOUND, OFF A B C D E */
             set.p[P_BSND] = (int16_t)((PV(P_BSND) + 1) % ((int32_t)MEL_NSETS + 1));
             changed(0);
         } else
@@ -1322,13 +1408,35 @@ static void buttons(void)
     }
     if (rel & (1u << BTN_ENV) && !env_long)
         hold_switch();
-    if (b & (1u << BTN_SAVE)) {
-        save_req = 1;
-        say(quiet() ? "SAVED" : "SAVES WHEN SILENT");
+    if (b & (1u << BTN_SAVE)) {                 /* SAVE: to PRESETS; there, held: the sound into the slot, a tap: back */
+        t_save = fm1_ms;
+        save_long = page != PG_PRE;             /* (the press that opens the page does no more) */
+        if (save_long) {
+            save_from = page;
+            go_group(G_PRE);
+        }
+    }
+    if (fm1_in.buttons & (1u << BTN_SAVE) && !save_long && fm1_ms - t_save > 600u) {
+        save_long = 1;
+        pre_save((uint32_t)PV(P_SLOT));
+    }
+    if (page != PG_PRE || !(fm1_in.buttons & (1u << BTN_SEL))) sel_long = 1;   /* (let go before: nothing) */
+    if (!sel_long && fm1_ms - t_sel > 600u) {
+        sel_long = 1;
+        pre_load((uint32_t)PV(P_SLOT));
+    }
+    if (rel & (1u << BTN_SAVE) && !save_long && page == PG_PRE) {
+        page = save_from;
+        touched = 99;
+        redraw |= 0xFu;
     }
     pend(BTN_LFO, t_lfo, lfo_long, 600u, by_lofi ? "LOFI IN" : "LOFI OUT");
     pend(BTN_FX, t_fx, fx_long, 600u, by_fx ? "FX IN" : "FX OUT");
     pend(BTN_ENV, t_env, env_long, 600u, set.half ? "FULL SPEED" : "HALF SPEED");
+    put_int(put(save_what, pre[PV(P_SLOT)].tag ? "REPLACE " : "SAVE "), PV(P_SLOT) + 1, 0);
+    put_int(put(load_what, "LOAD "), PV(P_SLOT) + 1, 0);
+    pend(BTN_SEL, t_sel, sel_long, 600u, load_what);
+    pend(BTN_SAVE, t_save, save_long, 600u, save_what);
     pend(BTN_REC, t_rec, rec_long, 1000u, pat_undoable() ? "PATTERN BACK" : "CLEAR PATTERN");
     if (pend_what != was) redraw |= 1u;
 }
@@ -1382,9 +1490,10 @@ static void knobs(void)
             }
             continue;
         }
-        if (d && c->name && c->pid != P_STEP) UNDO_NOTE(c->pid, PV(c->pid));
+        if (d && c->name && c->pid != P_STEP && c->pid != P_SLOT) UNDO_NOTE(c->pid, PV(c->pid));
         if (d && c->name && set_param(c->pid, PV(c->pid) + d * PINFO[c->pid][3])) {
             if (c->pid == P_STEP) { seq_cur = (uint32_t)PV(P_STEP); chord_open = 0; touched = k; redraw |= 10u; continue; }
+            if (c->pid == P_SLOT) { touched = k; t_change = fm1_ms; redraw |= 10u; continue; }   /* (only looking: nothing to save) */
             if (c->pid == P_SLEN) {
                 if (seq_cur >= (uint32_t)PV(P_SLEN)) seq_cur = 0;
                 if (seq_step >= (uint32_t)PV(P_SLEN)) seq_step = 0;
@@ -1488,7 +1597,7 @@ static void app_loop(void)
     fm1_led_key(BTN_EDIT, 0);                   /* (EDIT: free, for later) */
     fm1_led_key(BTN_GLO, PG_GROUP[page] == G_SETUP);
     fm1_led_key(BTN_SEQ, PG_GROUP[page] == G_SEQ);
-    fm1_led_key(BTN_SAVE, dirty);
+    fm1_led_key(BTN_SAVE, page == PG_PRE);
     fm1_led_key(BTN_SEL, PV(P_BSND) != 0 || page == PG_LAYER);   /* lit: a layer sounds (or its page is up) */
 #if BOARD_SMK37
     smk_leds();
@@ -1530,12 +1639,16 @@ smk_drawn:
 #endif
     redraw = 0;
 
-    if (((dirty && fm1_ms - t_change > 2000u) || save_req) && quiet()) {
+    if (dirty && fm1_ms - t_change > 2000u && quiet()) {
         play_keep();
         settings_save(&set, sizeof set);        /* only when silent: an erase stalls the sound */
-        if (save_req) say("SAVED");
         dirty = 0;
-        save_req = 0;
+    }
+    if (pre_dirty && quiet()) {                 /* a preset saved, one a turn (as the settings: when silent) */
+        for (k = 0; !(pre_dirty >> k & 1u); k++)
+            ;
+        pre_dirty &= (uint8_t)~(1u << k);
+        pre_say(blob_save(k, &pre[k], sizeof pre[k]) ? "NOT SAVED " : "SAVED ", k);
     }
 }
 

@@ -13,6 +13,7 @@ class Mel extends AudioWorkletProcessor {
     this.nextOk = 0;
     this.sentDraws = -1;
     this.sentWrites = -1;
+    this.sentBlobs = 0;
     this.sentLeds = "";
     this.sentPads = "";
     this.lastFrame = 0;
@@ -30,6 +31,8 @@ class Mel extends AudioWorkletProcessor {
           new Uint8Array(ex.memory.buffer, ex.web_settings(), m.settings.length).set(m.settings);
           ex.web_settings_set_len(m.settings.length);
         }
+        if (m.blobs && m.blobs.length === ex.web_blobs_len())
+          new Uint8Array(ex.memory.buffer, ex.web_blobs(), m.blobs.length).set(m.blobs);
         ex.web_master(m.master ?? 800);
         ex.web_boot();
         this.ex = ex;
@@ -83,11 +86,16 @@ class Mel extends AudioWorkletProcessor {
       this.sentWrites = writes;
       msg.settings = Array.from(new Uint8Array(mem, ex.web_settings(), Math.max(0, ex.web_settings_len())));
     }
+    const blobs = ex.web_blobs_writes();       // (the presets)
+    if (blobs !== this.sentBlobs) {
+      this.sentBlobs = blobs;
+      msg.blobs = Array.from(new Uint8Array(mem, ex.web_blobs(), ex.web_blobs_len()));
+    }
     if (this.frames >= sampleRate) {
       msg.load = this.busy / (this.frames / sampleRate * 1000);
       this.busy = this.frames = 0;
     }
-    if (msg.leds || msg.pads || msg.fb || msg.settings || msg.load !== undefined) this.port.postMessage(msg, transfer);
+    if (msg.leds || msg.pads || msg.fb || msg.settings || msg.blobs || msg.load !== undefined) this.port.postMessage(msg, transfer);
   }
 
   process(inputs, outputs) {

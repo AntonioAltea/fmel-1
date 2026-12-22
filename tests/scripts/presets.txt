@@ -1,0 +1,36 @@
+# PRESETS (SAVE): B CHOIR with a CELLO layer into slot 1, F VIOLINS into slot 6; the sound turned to E PIANO, slot 1
+# loaded (SEL held; a tap does nothing), an empty slot tried; a slot replaced while a note sounds (written when silent); SAVE again: back
+100 enc 6 1
+200 btn 3
+300 enc 2 3
+500 btn 9
+700 hold 9 400
+1200 shot
+1300 btn 9
+1500 hold 9 800
+1950 shot
+1900 shot
+2600 shot
+2800 enc 6 9
+2900 enc 2 5
+3000 hold 9 800
+4000 shot
+4200 enc 6 -1
+4400 enc 2 -5
+4420 btn 3
+4460 shot
+4500 hold 3 800
+4950 shot
+5500 shot
+5700 enc 2 1
+5800 btn 3
+5900 shot
+6000 enc 2 -1
+6100 keys 0x80
+6200 hold 9 800
+7100 shot
+7300 keys 0
+10300 shot
+10400 btn 9
+10600 shot
+10800 end

@@ -682,6 +682,38 @@ static void stage_seq(void)                     /* SEQ: the 16 steps, the one pl
     tx(232 - tw(&F20, s), 88, &F20, s, C_INK2);
 }
 
+static void pre_spr(uint32_t snd, int32_t cx, int32_t cy, int32_t sc)   /* a sound's drawing, small (the three violins
+                                                 * would be specks: one, bigger) */
+{
+    const char *nm = MEL_SET_NAME[snd];
+    if (nm[0] == 'V' && nm[2] == 'O') spr_fiddle(cx, cy + (12 * sc >> 8), sc * 9 / 8, 0, 0, 0, RGB(214, 120, 46));
+    else spr_sound(nm, cx, cy, sc, 0, 0);
+}
+static void stage_pre(void)                     /* PRESETS: the slots, each with its sound's drawing (and its layer's);
+                                                 * the one KNOB 1 is on framed, the one that sounds now its number lit */
+{
+    uint32_t k, sel = (uint32_t)PV(P_SLOT);
+    char s[4];
+    for (k = 0; k < NPRE; k++) {
+        const mel_pre_t *q = &pre[k];
+        int32_t x = 5 + (int32_t)(k % 4u) * 58, y = -3 + (int32_t)(k / 4u) * 58;
+        int now = pre_is(q);
+        if (k == sel) rrect(x - 3, y - 3, 62, 62, 7, C_LAMP);
+        rrect(x, y, 56, 56, 5, q->tag ? C_INK2 : C_BODY2);
+        if (q->tag) {
+            rrect(x + 1, y + 1, 54, 54, 4, C_BODY);
+            if (q->p[P_BSND]) {
+                pre_spr((uint32_t)q->p[P_SOUND], x + 18, y + 34, 88);
+                pre_spr((uint32_t)q->p[P_BSND] - 1u, x + 40, y + 34, 88);
+            } else
+                pre_spr((uint32_t)q->p[P_SOUND], x + 31, y + 31, 124);
+        }
+        if (now) rrect(x + 2, y + 2, 12, 16, 3, C_LAMP);
+        put_int(s, (int32_t)k + 1, 0);
+        tx(x + 4, y + 2, &F16, s, now ? RGB(255, 252, 244) : q->tag ? C_INK : C_INK2);
+    }
+}
+
 /* ---- the picture as an old tape plays it: scanlines; the wow sways it, a dropout tears a band, AGE is grain */
 static uint32_t ui_rnd = 12345u;
 static uint32_t urnd(void) { ui_rnd ^= ui_rnd << 13; ui_rnd ^= ui_rnd >> 17; ui_rnd ^= ui_rnd << 5; return ui_rnd; }
@@ -732,6 +764,7 @@ static void tape_look(uint32_t h)   /* (the wow sways it slowly, the flutter sha
 static int32_t lv_drawn;                        /* the stage as it was drawn: sounding or not */
 static int stage_moves(void)                    /* does the stage need drawing again (~20 fps)? */
 {
+    if (page == PG_PRE) return 0;               /* (eight drawings: only when something changes) */
     if (spr_lv() || lv_drawn) return 1;
     switch (page) {
     case PG_VIB: case PG_TAPE: return 1;   /* (TAPE: the snake's tongue, stopped) */
@@ -762,7 +795,7 @@ static void draw_stage(void)
 {
     static void (*const STAGE[NPG])(void) = {stage_play, stage_layer, stage_tape, stage_wear, stage_vib, stage_echo, stage_verb,
                                              stage_setup, stage_eq, stage_sounds, stage_midi, stage_arp,
-                                             stage_seq};
+                                             stage_seq, stage_pre};
     cv_begin(240, STAGE_H, C_BODY);
     cv_oy = (STAGE_H - 108) / 2;
     STAGE[page]();
@@ -850,6 +883,15 @@ static void plate_bar(int32_t cx, int32_t y, uint32_t pid, int32_t p256, uint16_
     if (at >= z) cv_rect(x0 + z, y, at - z + 1, 3, fg);
     else cv_rect(x0 + at, y, z - at + 1, 3, fg);
 }
+static void plate_btn(int32_t cx, const char *how, const char *btn, const char *what, uint16_t c)   /* PRESETS: a
+                                                 * button (a key's cap, not a knob's name; how: HOLD) and what it does */
+{
+    int32_t wh = *how ? tw(&F16, how) + 4 : 0, wb = tw(&F16, btn) + 8, x = cx - (wh + wb) / 2;
+    if (*how) tx(x, 3, &F16, how, C_INK);
+    rrect(x + wh, 2, wb, 17, 4, C_INK);
+    tx(x + wh + 4, 3, &F16, btn, C_BODY);
+    tx_c(cx, 29, &F20, what, c);
+}
 static void draw_plate(void)                    /* the aluminium plate: the knobs' names; under them one dark
                                                  * window in four, each a value and where it stands */
 {
@@ -862,6 +904,13 @@ static void draw_plate(void)                    /* the aluminium plate: the knob
         char v[16];
         int32_t cx = 30 + (int32_t)k * 60;
         int lit = touched == k;
+        if (page == PG_PRE && k) {              /* (its other three quarters: the two buttons) */
+            uint32_t full = pre[PV(P_SLOT)].tag != 0;
+            if (k == 1u) plate_btn(105, "HOLD", BOARD_SMK37 ? "SCALE" : "SEL", "LOAD", full ? C_BODY : RGB(90, 84, 76));
+            if (k == 2u) plate_btn(195, "HOLD", BOARD_SMK37 ? "BT" : "SAVE", full ? "REPLACE" : "SAVE", C_BODY);
+            if (k < 3u) cv_rect(k == 1u ? 60 : 150, 23, 1, 32, RGB(90, 84, 76));
+            continue;
+        }
         if (k) cv_rect(cx - 30, 23, 1, 32, RGB(90, 84, 76));   /* the dividers */
         if (!c->name) continue;                 /* (no knob there) */
         fmt_val(c, PV(c->pid), v);

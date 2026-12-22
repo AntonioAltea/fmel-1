@@ -4,6 +4,8 @@
  *     the bit, and its loop comes back to its start's state: the firmware's decoders are tools/gen_tapes.py's
  *     encoders' inverse (block ADPCM 4 and 6 bit, IMA);
  *   - the settings: what older versions saved loads as it was meant (13..15: six sounds, the SAX's place out);
+ *   - the presets: saved, loaded back as they were (SETUP, ARP, SEQ left alone), there after a power-on; empty and
+ *     foreign slots do nothing;
  *   - the vibraphone: a key played again under the pedal strikes as loud as the first;
  *   - the sequencer: a tie holds its note on (struck once), recorded step by step (keys held + SEL) and while playing
  *     (a key held on), and SEL held while playing with REC erases the steps it passes;
@@ -102,6 +104,43 @@ static void settings_check(void)
     settings_case(17, sizeof(mel_set_t), 5, 6, 5, 6, 0);
     CHECK(set.ver == SET_VER, "settings: version %u", set.ver);
     printf("settings: 15, 14, 13, 12, 16, 17 load as meant\n");
+}
+
+static void presets_check(void)
+{
+    uint32_t k;
+    int16_t was[NPREP];
+    static const uint8_t junk[sizeof(mel_pre_t)] = {1, 2, 3};
+    app_init();
+    for (k = 0; k < NPREP; k++)                 /* a sound with nothing at its default */
+        was[k] = set.p[k] = (int16_t)(PINFO[k][2] == PINFO[k][1] ? PINFO[k][0] : PINFO[k][1]);
+    set.half = 1; by_lofi = 1; by_fx = 0;
+    pre_save(2);
+    CHECK(pre_is(&pre[2]) && pre_dirty == 4u, "presets: slot 3 is not the sound just saved");
+    blob_save(2, &pre[2], sizeof pre[2]);
+    blob_save(4, junk, sizeof junk);            /* (another firmware's) */
+    for (k = 0; k < NPREP; k++) set.p[k] = PINFO[k][2];
+    set.half = 0; by_lofi = 0; by_fx = 1;
+    set.p[P_BPM] = 133; set.p[P_COLOR] = 3;
+    memset(pre, 0, sizeof pre);
+    pre_dirty = 0;
+    app_init();                                 /* a power-on */
+    set.p[P_BPM] = 133; set.p[P_COLOR] = 3;
+    CHECK(pre[2].tag && !pre[4].tag && !pre[0].tag, "presets: after a power-on, slots 3, 5, 1: %u %u %u", pre[2].tag, pre[4].tag, pre[0].tag);
+    pre_load(4);
+    CHECK(set.p[P_BPM] == 133 && !set.half, "presets: an empty slot changed the sound");
+    pre_load(2);
+    for (k = 0; k < NPREP; k++)
+        CHECK(set.p[k] == was[k], "presets: parameter %u loaded as %d, saved as %d", k, set.p[k], was[k]);
+    CHECK(set.half == 1 && by_lofi == 1 && by_fx == 0, "presets: HALF SPEED, LOFI / FX out not as saved");
+    CHECK(set.play[set.p[P_SOUND]][0] == was[P_TONE], "presets: the sound's own PLAY is not the preset's");
+    CHECK(set.p[P_BPM] == 133 && set.p[P_COLOR] == 3, "presets: SETUP or the tempo changed");
+    pre[2].p[P_SOUND] = 99;                     /* (out of range: its default) */
+    blob_save(2, &pre[2], sizeof pre[2]);
+    app_init();
+    CHECK(pre[2].p[P_SOUND] == PINFO[P_SOUND][2], "presets: a sound out of range loaded");
+    set.half = by_lofi = by_fx = 0;
+    printf("presets: saved, back after a power-on as they were\n");
 }
 
 static void output_check(void)
@@ -246,6 +285,7 @@ int main(void)
 {
     tapes_check();
     settings_check();
+    presets_check();
     vibes_check();
     seq_check();
     output_check();
